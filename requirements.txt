@@ -1,4 +1,2 @@
-# Qt 6 桌面界面依赖（Python 3.10+）
+# Qt 6 桌面界面（Python 3.10+）
 PyQt6>=6.6,<7
-# 总览页柱状图
-matplotlib>=3.7

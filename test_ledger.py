@@ -619,6 +619,34 @@ class HoverPanelTest(unittest.TestCase):
         self.assertGreater(bar.value(), 0)
 
 
+class LedgerSummaryTest(unittest.TestCase):
+    def test_totals_match_cost_and_cache_calculations_across_sessions(self):
+        from codex_ledger import LedgerSummary, Session, cache_ceiling_many, sum_usage
+
+        now = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+        config = PriceConfig({"test-*": ModelPrice(Decimal(3), Decimal(".1"), Decimal(8))})
+        a = UsageRecord(now, "test-a", "t", "r1", Usage(1200, 700, 15, 6), 1)
+        b = replace(a, model="test-b", usage=Usage(1500, 1000, 30, 4), line_number=2)
+        c = replace(a, timestamp=now + timedelta(days=1), model="unknown", line_number=3)
+        sessions = [
+            Session(Path("one.jsonl"), "one", ".", "", [a, b, c], []),
+            Session(Path("two.jsonl"), "two", ".", "", [a], []),
+        ]
+        data = LedgerSummary(sessions, config)
+        cost, unpriced, _ = aggregate_cost([a, b, c, a], config)
+        self.assertEqual(data.total.cost, cost)
+        self.assertEqual(data.total.unpriced, unpriced)
+        self.assertEqual(data.total.calls, 4)
+        self.assertEqual(data.total.usage, sum_usage(r.usage for r in [a, b, c, a]))
+        self.assertEqual(data.ceiling, cache_ceiling_many(s.records for s in sessions))
+        self.assertEqual(data.by_model["test-a"].calls, 2)
+        self.assertEqual(data.by_model["unknown"].unpriced, c.usage.total_tokens)
+        day = now.astimezone().date().isoformat()
+        self.assertEqual(data.day_sessions[day], {"one", "two"})
+        self.assertEqual(data.by_day[day].calls, 3)
+        self.assertEqual(sum(row.totals.cost for row in data.rows), cost)
+
+
 class ChartTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -630,11 +658,31 @@ class ChartTest(unittest.TestCase):
         self.addCleanup(chart.close)
         return chart
 
+    @staticmethod
+    def rendered_text(chart):
+        """把 Qt 绘制命令输出为 SVG，验证屏幕上实际标注的文字。"""
+        from xml.etree import ElementTree
+        from PyQt6.QtCore import QBuffer, QIODevice
+        from PyQt6.QtGui import QPainter
+        from PyQt6.QtSvg import QSvgGenerator
+
+        target = QBuffer()
+        target.open(QIODevice.OpenModeFlag.WriteOnly)
+        svg = QSvgGenerator()
+        svg.setOutputDevice(target)
+        svg.setSize(chart.size())
+        painter = QPainter(svg)
+        chart.render(painter)
+        painter.end()
+        target.close()
+        root = ElementTree.fromstring(bytes(target.data()))
+        return ["".join(node.itertext()) for node in root.findall(".//{*}text")]
+
     def test_bars_carry_visible_value_labels(self):
         from decimal import Decimal
         chart = self.make_chart()
         chart.set_values([("11-16", Decimal("11.617")), ("11-17", Decimal("15.502"))], "$")
-        texts = [text.get_text() for text in chart.axes.texts]
+        texts = self.rendered_text(chart)
         # 金额直接写在图上，不依赖鼠标悬浮。
         self.assertIn("$11.617", texts)
         self.assertIn("$15.502", texts)
@@ -643,13 +691,13 @@ class ChartTest(unittest.TestCase):
         from decimal import Decimal
         chart = self.make_chart()
         chart.set_values([("11-16", Decimal("1")), ("11-17", Decimal("2"))], "$")
-        labels = [tick.get_text() for tick in chart.axes.get_xticklabels()]
+        labels = [text for text in self.rendered_text(chart) if not text.startswith("$")]
         self.assertEqual(labels, ["11-16", "11-17"])
 
     def test_empty_range_shows_hint_instead_of_blank(self):
         chart = self.make_chart()
         chart.set_values([], "$")
-        texts = [text.get_text() for text in chart.axes.texts]
+        texts = self.rendered_text(chart)
         self.assertIn("所选范围内暂无费用记录", texts)
 
     def test_only_last_fourteen_days_are_kept(self):
@@ -923,6 +971,114 @@ class QtTest(unittest.TestCase):
         self.assertEqual(window.filtered, [])
         window.close()
 
+    def test_trend_switches_metric_and_drills_down_with_filters(self):
+        from PyQt6.QtCore import QPoint, Qt
+        from PyQt6.QtTest import QTest
+
+        window = self.make_window()
+        self.addCleanup(window.close)
+        session = self.sample_session()
+        first = session.records[0]
+        second = replace(first, line_number=3, timestamp=first.timestamp + timedelta(days=1))
+        session.records.append(second)
+        session.turns[0].records.append(second)
+        window.scan_finished(ScanResult([session]))
+        window.show()
+        window.session_kind_filter.setCurrentText("主会话")
+        window.model_filter.setCurrentText(first.model)
+        window.search.setText("测试")
+        window.apply_filters()
+        self.app.processEvents()
+        chart = window.chart
+        for mode, expected in enumerate((Decimal("0.024636"), 23474, 1)):
+            window.chart_modes.button(mode).click()
+            self.assertEqual([value for _, value in chart.values], [expected, expected])
+        QTest.mouseClick(chart, Qt.MouseButton.LeftButton, pos=QPoint(chart.width() * 3 // 4, 40))
+        self.assertEqual(window.current_page, 1)
+        day = second.timestamp.astimezone().date()
+        self.assertEqual(window.date_range(), (day, day))
+        self.assertEqual(window.filtered[0].records, [second])
+        self.assertEqual(window.search.text(), "测试")
+        self.assertEqual(window.session_kind_filter.currentData(), False)
+        self.assertEqual(window.model_filter.currentData(), first.model)
+        window.reset_button.click()
+        self.assertEqual(window.date_range(), (None, None))
+        self.assertEqual(len(window.filtered[0].records), 2)
+        self.assertTrue(window.date_filter_bar.isHidden())
+        self.assertTrue(window.reset_button.isHidden())
+        self.assertFalse(window.search_timer.isActive())
+
+    def test_table_drill_down_uses_clicked_row_even_after_sorting(self):
+        from PyQt6.QtCore import Qt
+
+        window = self.make_window()
+        self.addCleanup(window.close)
+        first = self.sample_session()
+        record = first.records[0]
+        other = replace(record, model="other", timestamp=record.timestamp + timedelta(days=1))
+        second = replace(first, session_id="session-b", records=[other], turns=[])
+        window.scan_finished(ScanResult([first, second]))
+        window.change_page(2)
+        models = window.model_table
+        models.sortItems(0, Qt.SortOrder.DescendingOrder)
+        models.doubleClicked.emit(models.model().index(0, 1))
+        self.assertEqual(window.current_page, 1)
+        self.assertEqual(window.model_filter.currentData(), "other")
+        self.assertEqual([s.session_id for s in window.filtered], ["session-b"])
+        self.assertEqual(window.total_card.value.text(), "未配置价格")
+        self.assertIn("配置价格", window.chart.accessibleDescription())
+        window.chart_modes.button(1).click()
+        self.assertEqual(window.chart.values[0][1], other.usage.total_tokens)
+        window.reset_filters()
+        window.change_page(3)
+        days = window.day_table
+        days.sortItems(0, Qt.SortOrder.AscendingOrder)
+        days.doubleClicked.emit(days.model().index(0, 2))
+        self.assertEqual([s.session_id for s in window.filtered], ["session-a"])
+
+    def test_price_change_refreshes_all_views_in_configured_currency(self):
+        window = self.make_window()
+        self.addCleanup(window.close)
+        session = self.sample_session()
+        window.scan_finished(ScanResult([session]))
+        config = PriceConfig({"gpt-test": ModelPrice(Decimal(4), Decimal(2), Decimal(10))}, "CNY", "¥")
+        window.prices_changed(config)
+        expected, _, _ = aggregate_cost(session.records, config)
+        self.assertEqual(window.chart.values[0][1], expected)
+        self.assertEqual(window.model_table.item(0, 1).text(), "¥4.0000")
+        for table, column in ((window.model_table, 8), (window.day_table, 6),
+                              (window.recent_table, 5), (window.session_table, 9)):
+            self.assertEqual(table.item(0, column).text(), f"¥{expected:.4f}")
+        self.assertEqual(window.total_card.value.text(), f"¥{expected:.4f}")
+
+    def test_no_match_has_reset_and_no_stale_summary(self):
+        window = self.make_window()
+        self.addCleanup(window.close)
+        window.scan_finished(ScanResult([self.sample_session()]))
+        window.search.setText("no matches")
+        window.apply_filters()
+        self.assertFalse(window.placeholder.isHidden())
+        self.assertTrue(window.content_scroll.isHidden())
+        self.assertFalse(window.export_button.isEnabled())
+        window.empty_action.click()
+        self.assertTrue(window.placeholder.isHidden())
+        self.assertFalse(window.content_scroll.isHidden())
+        self.assertEqual(window.search.text(), "")
+        self.assertEqual(window.session_table.rowCount(), 1)
+
+    def test_cancelling_source_picker_restores_previous_path(self):
+        from PyQt6.QtCore import QTimer
+
+        window = self.make_window()
+        self.addCleanup(window.close)
+        def cancel_change():
+            window.source_edit.setText("not-the-current-path")
+            window.source_dialog.reject()
+        QTimer.singleShot(0, cancel_change)
+        window.source_button.click()
+        self.assertEqual(window.source_edit.text(), str(window.root_path))
+        self.assertFalse(window.scan_threads)
+
     def test_small_window_keeps_layout_readable(self):
         window = self.make_window()
         window.scan_finished(ScanResult([self.sample_session()]))
@@ -1090,6 +1246,41 @@ class QtTest(unittest.TestCase):
         ))
         window.session_kind_filter.setCurrentText("主会话")
         self.assertEqual(window.filtered, [parent])
+
+    def test_background_scan_filter_and_export(self):
+        from unittest.mock import patch
+        from PyQt6.QtTest import QTest
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("alpha", "beta"):
+                lines = [
+                    event("session_meta", {"id": name, "cwd": f"D:/work/{name}"}),
+                    event("turn_context", {"turn_id": "turn-a", "model": "gpt-test"}),
+                    record(name, usage(22767, 14720, 707, 663)),
+                ]
+                (root / f"{name}.jsonl").write_text("\n".join(lines), encoding="utf-8")
+            config = PriceConfig({"gpt-test": ModelPrice(Decimal(2), Decimal("0.1"), Decimal(10))})
+            window = LedgerWindow(root, root / "prices.json", config)
+            self.addCleanup(window.close)
+            window.show()
+            for _ in range(300):
+                QTest.qWait(10)
+                if window.scan_report and not window.scan_threads:
+                    break
+            self.assertFalse(window.scan_threads)
+            self.assertEqual(window.total_card.value.text(), "$0.0493")
+            window.search.setText("alpha")
+            # 导出发生在搜索防抖计时器到期前，也要使用当前搜索条件。
+            path = root / "filtered.csv"
+            with patch.object(QFileDialog, "getSaveFileName", return_value=(str(path), "CSV")), \
+                    patch.object(QMessageBox, "information"):
+                window.export_button.click()
+            with path.open(encoding="utf-8-sig", newline="") as csv_file:
+                rows = list(csv.DictReader(csv_file))
+            self.assertEqual([row["会话ID"] for row in rows], ["alpha"])
+            self.assertEqual(Decimal(rows[0]["已定价费用"]), Decimal("0.024636"))
+            self.assertEqual(window.total_card.value.text(), "$0.0246")
 
     def test_window_closes_when_scan_is_cancelled_before_worker_runs(self):
         from PyQt6.QtTest import QTest

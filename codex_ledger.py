@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -220,10 +221,8 @@ class UsageRecord:
     after_compaction: bool = False
 
     def cost(self, config: PriceConfig) -> Decimal | None:
-        price = config.find(self.model)
-        if price is None:
-            return None
-        return self.cost_breakdown(config)[0]
+        total, parts = self.cost_breakdown(config)
+        return total if parts is not None else None
 
     def cost_breakdown(self, config: PriceConfig) -> tuple[Decimal, CostParts | None]:
         """返回总额与三部分构成；未配置价格时构成为 None。"""
@@ -1196,6 +1195,57 @@ def aggregate_cost(
         else:
             total += cost
     return total, unpriced_tokens, unknown_models
+
+
+@dataclass
+class UsageTotals:
+    usage: Usage = Usage()
+    calls: int = 0
+    cost: Decimal = ZERO
+    unpriced: int = 0
+
+    def add(self, usage: Usage, cost: Decimal | None):
+        self.usage += usage
+        self.calls += 1
+        if cost is None:
+            self.unpriced += usage.total_tokens
+        else:
+            self.cost += cost
+
+
+@dataclass
+class SessionSummary:
+    session: Session
+    totals: UsageTotals
+    ceiling: CacheCeiling
+
+
+class LedgerSummary:
+    """一次筛选生成一个快照。各视图共用每次调用的金额、日期和会话缓存统计。"""
+
+    def __init__(self, sessions: Iterable[Session], config: PriceConfig):
+        self.by_model: dict[str, UsageTotals] = defaultdict(UsageTotals)
+        self.by_day: dict[str, UsageTotals] = defaultdict(UsageTotals)
+        self.day_sessions: dict[str, set[str]] = defaultdict(set)
+        self.rows: list[SessionSummary] = []
+        self.total = UsageTotals()
+        self.ceiling = CacheCeiling()
+        for session in sessions:
+            totals = UsageTotals()
+            for record in session.records:
+                day = record.timestamp.astimezone().date().isoformat()
+                cost = record.cost(config)
+                totals.add(record.usage, cost)
+                self.by_day[day].add(record.usage, cost)
+                self.by_model[record.model].add(record.usage, cost)
+                self.day_sessions[day].add(session.session_id)
+            ceiling = cache_ceiling(session.records)
+            self.rows.append(SessionSummary(session, totals, ceiling))
+            self.ceiling += ceiling
+            self.total.usage += totals.usage
+            self.total.calls += totals.calls
+            self.total.cost += totals.cost
+            self.total.unpriced += totals.unpriced
 
 
 def parse_amount(text: str, field: str) -> Decimal:

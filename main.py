@@ -6,12 +6,12 @@ import argparse
 import csv
 import sys
 from dataclasses import replace
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from threading import Event
 from time import monotonic
-from typing import Callable, Iterable
+from typing import Iterable
 
 from PyQt6.QtCore import (
     QDate,
@@ -21,6 +21,7 @@ from PyQt6.QtCore import (
     QRect,
     QSize,
     Qt,
+    QSignalBlocker,
     QThread,
     QTimer,
     pyqtSignal,
@@ -30,22 +31,16 @@ from PyQt6.QtGui import (
     QColor,
     QCloseEvent,
     QCursor,
-    QFont,
     QKeySequence,
-    QPainter,
-    QPainterPath,
     QPalette,
-    QPen,
 )
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
-    QComboBox,
-    QDateEdit,
+    QButtonGroup,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
-    QFormLayout,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -71,6 +66,8 @@ from PyQt6.QtWidgets import (
 
 from codex_ledger import (
     ConfigError,
+    LedgerSummary,
+    SessionSummary,
     ModelPrice,
     PriceConfig,
     ScanResult,
@@ -81,7 +78,6 @@ from codex_ledger import (
     aggregate_cost,
     aggregate_cost_breakdown,
     cache_ceiling,
-    cache_ceiling_many,
     default_config_path,
     default_sessions_path,
     load_config,
@@ -90,21 +86,11 @@ from codex_ledger import (
     scan_sessions,
 )
 
-ACCENT = "#138A72"
-INK = "#1E2C32"
-MUTED = "#69777D"
-BORDER = "#DFE5E7"
-SURFACE = "#FFFFFF"
-PAGE = "#F3F6F7"
-
-
-def money(value: Decimal, symbol: str = "$", precision: int = 4) -> str:
-    return f"{symbol}{value:,.{precision}f}"
-
-
-def detailed_money(value: Decimal, symbol: str = "$") -> str:
-    text = format(value, ".12f").rstrip("0").rstrip(".")
-    return f"{symbol}{text or '0'}"
+from charts import PART_COLORS, RingChart, SpendChart, compact, money
+from ui_components import (
+    ACCENT, INK, MUTED, PAGE, CalendarEdit, Card, FilterCombo, MeterDelegate, MetricCard, SessionDelegate,
+    button, icon, label,
+)
 
 
 def tokens(value: int) -> str:
@@ -192,10 +178,11 @@ def cache_rate_text(usage: Usage) -> str:
     return f"{usage.cache_hit_rate:.1%}" if usage.input_tokens else "—"
 
 
-def cache_rate_item(usage: Usage, records) -> NumericItem:
+def cache_rate_item(usage: Usage, records, *, ceiling=None) -> NumericItem:
     """缓存命中率单元格：悬停说明理论上限与实际差距。"""
     item = NumericItem(cache_rate_text(usage), usage.cache_hit_rate)
-    ceiling = cache_ceiling(records)
+    if ceiling is None:
+        ceiling = cache_ceiling(records)
     if not usage.input_tokens:
         set_hover_html(
             item,
@@ -499,235 +486,6 @@ class HoverTable(QTableWidget):
             self.hover_panel.hide()
 
 
-class Card(QFrame):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setObjectName("card")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-
-
-class ClickableCard(Card):
-    clicked = pyqtSignal()
-
-    def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit()
-        super().mouseReleaseEvent(event)
-
-
-class MetricCard(Card):
-    def __init__(self, eyebrow: str, accent: str = ACCENT, large: bool = False):
-        super().__init__()
-        self.accent = accent
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 20, 22, 20)
-        layout.setSpacing(8)
-        label = QLabel(eyebrow)
-        label.setObjectName("eyebrow")
-        self.value = QLabel("—")
-        self.value.setObjectName("heroValue" if large else "metricValue")
-        self.value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.caption = QLabel("等待扫描")
-        self.caption.setObjectName("muted")
-        self.caption.setWordWrap(True)
-        layout.addWidget(label)
-        layout.addWidget(self.value)
-        layout.addWidget(self.caption)
-
-    def update(self, value: str, caption: str):
-        self.value.setText(value)
-        self.caption.setText(caption)
-
-    def paintEvent(self, event):
-        super().paintEvent(event)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(QRect(0, 18, 3, 32), QColor(self.accent))
-
-
-class SpendChart(QWidget):
-    """按日期的支出柱状图（matplotlib）。
-
-    金额标签直接画在柱子上方，无需悬停即可读到数值；悬停仍保留精确金额。
-    """
-
-    def __init__(self):
-        super().__init__()
-        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-        from matplotlib.figure import Figure
-
-        self.values: list[tuple[str, Decimal]] = []
-        self.symbol = "$"
-        self.setMinimumHeight(180)
-        self.figure = Figure(figsize=(6, 2.4), dpi=100, facecolor="#FFFFFF")
-        self.canvas = FigureCanvasQTAgg(self.figure)
-        self.canvas.setStyleSheet("background: white;")
-        self.axes = self.figure.add_subplot(111)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 4, 0, 0)
-        layout.addWidget(self.canvas)
-        self.apply_fonts()
-        self.canvas.mpl_connect("motion_notify_event", self.on_hover)
-        self.canvas.setMouseTracking(True)
-        self.render()
-
-    def apply_fonts(self):
-        """让 matplotlib 使用中文字体，避免日期与提示出现方块。"""
-        from matplotlib import rcParams
-
-        rcParams["font.sans-serif"] = [
-            "Microsoft YaHei UI",
-            "Microsoft YaHei",
-            "SimHei",
-            "Segoe UI",
-            "DejaVu Sans",
-        ]
-        rcParams["axes.unicode_minus"] = False
-
-    def set_values(self, values: list[tuple[str, Decimal]], symbol: str):
-        self.values = values[-14:]
-        self.symbol = symbol
-        self.render()
-
-    def render(self):
-        axes = self.axes
-        axes.clear()
-        axes.set_facecolor("#FFFFFF")
-        for spine in ("top", "right"):
-            axes.spines[spine].set_visible(False)
-        for spine in ("left", "bottom"):
-            axes.spines[spine].set_color("#E3E8EA")
-        axes.tick_params(colors="#69777D", labelsize=8.5, length=0)
-        axes.yaxis.grid(True, color="#EDF1F2", linewidth=1)
-        axes.set_axisbelow(True)
-
-        if not self.values:
-            axes.set_xticks([])
-            axes.set_yticks([])
-            axes.text(
-                0.5, 0.5, "所选范围内暂无费用记录",
-                ha="center", va="center", color="#8B989D", fontsize=10,
-                transform=axes.transAxes,
-            )
-            self.figure.subplots_adjust(left=0.02, right=0.99, top=0.88, bottom=0.2)
-            self.canvas.draw_idle()
-            return
-
-        labels = [label for label, _ in self.values]
-        amounts = [float(value) for _, value in self.values]
-        highest = max(amounts) or 1.0
-        positions = range(len(amounts))
-        bars = axes.bar(positions, amounts, width=0.52, color=ACCENT, zorder=3)
-        # 金额直接标在柱顶，超出高度的柱子也能读到具体数值。
-        headroom = highest * 1.18
-        axes.set_ylim(0, headroom)
-        for bar, amount in zip(bars, amounts):
-            axes.annotate(
-                money(Decimal(str(round(amount, 6))), self.symbol, precision=3),
-                xy=(bar.get_x() + bar.get_width() / 2, bar.get_height()),
-                xytext=(0, 4),
-                textcoords="offset points",
-                ha="center",
-                va="bottom",
-                fontsize=8,
-                color="#32464D",
-                clip_on=False,
-            )
-        axes.set_xticks(list(positions))
-        axes.set_xticklabels(labels, rotation=0, ha="center", color="#69777D")
-        axes.set_yticks([])
-        axes.margins(x=0.02)
-        # 底部留足空间给日期标签，否则会被画布边缘裁掉。
-        self.figure.subplots_adjust(left=0.025, right=0.99, top=0.86, bottom=0.24)
-        self.canvas.draw_idle()
-
-    def on_hover(self, event):
-        if event.inaxes is None or event.xdata is None:
-            self.canvas.setToolTip("")
-            return
-        index = int(round(event.xdata))
-        if 0 <= index < len(self.values):
-            label, value = self.values[index]
-            self.canvas.setToolTip(f"{label}\n{detailed_money(value, self.symbol)}")
-        else:
-            self.canvas.setToolTip("")
-
-
-class CostBreakdownChart(QWidget):
-    """费用构成环形图：非缓存输入、缓存输入、输出各占多少。"""
-
-    COLORS = ("#11745F", "#4FA88F", "#9271B5")
-
-    def __init__(self):
-        super().__init__()
-        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
-        from matplotlib.figure import Figure
-
-        self.setMinimumHeight(190)
-        self.figure = Figure(figsize=(3.4, 2.0), dpi=100, facecolor="#FFFFFF")
-        self.canvas = FigureCanvasQTAgg(self.figure)
-        self.canvas.setStyleSheet("background: white;")
-        self.axes = self.figure.add_subplot(111)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.canvas)
-        self.parts: list[tuple[str, Decimal, float]] = []
-        self.symbol = "$"
-        self.render()
-
-    def set_parts(self, parts: list[tuple[str, Decimal, float]], symbol: str):
-        self.parts, self.symbol = parts, symbol
-        self.render()
-
-    def render(self):
-        from matplotlib import rcParams
-
-        rcParams["font.sans-serif"] = [
-            "Microsoft YaHei UI", "Microsoft YaHei", "SimHei", "Segoe UI", "DejaVu Sans",
-        ]
-        rcParams["axes.unicode_minus"] = False
-        axes = self.axes
-        axes.clear()
-        total = sum((amount for _, amount, _ in self.parts), Decimal(0))
-        if total <= 0:
-            axes.set_axis_off()
-            axes.text(
-                0.5, 0.5, "所选范围内没有已定价的调用",
-                ha="center", va="center", color="#8B989D", fontsize=9,
-                transform=axes.transAxes,
-            )
-            self.figure.subplots_adjust(0, 0, 1, 1)
-            self.canvas.draw_idle()
-            return
-        amounts = [float(amount) for _, amount, _ in self.parts]
-        labels = [
-            f"{name} {ratio:.1%}\n{money(amount, self.symbol, 3)}"
-            for (name, amount, ratio) in self.parts
-        ]
-        wedges, _ = axes.pie(
-            amounts,
-            colors=self.COLORS,
-            startangle=90,
-            counterclock=False,
-            wedgeprops={"width": 0.42, "edgecolor": "white", "linewidth": 1.5},
-        )
-        axes.text(
-            0, 0, f"合计\n{money(total, self.symbol, 3)}",
-            ha="center", va="center", fontsize=9, color="#1E2C32",
-        )
-        axes.legend(
-            wedges, labels,
-            loc="center left",
-            bbox_to_anchor=(1.0, 0.5),
-            frameon=False,
-            fontsize=8,
-            labelspacing=0.9,
-        )
-        axes.set_aspect("equal")
-        self.figure.subplots_adjust(left=0.0, right=0.62, top=0.98, bottom=0.02)
-        self.canvas.draw_idle()
-
-
 class ScanWorker(QObject):
     finished = pyqtSignal(object)
     failed = pyqtSignal(str)
@@ -769,57 +527,64 @@ class PriceDialog(QDialog):
         self.path = path
         self.rows: list[dict[str, QLineEdit]] = []
         self.setWindowTitle("模型价格 · Codex Session Ledger")
-        self.resize(920, 650)
+        self.setMinimumWidth(620)
+        self.resize(QSize(920, 650).boundedTo(self.screen().availableSize() - QSize(20, 48)))
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 26, 28, 24)
-        layout.setSpacing(16)
-        heading = QLabel("每一百万 tokens 的价格")
-        heading.setObjectName("dialogTitle")
-        layout.addWidget(heading)
-        note = QLabel(
-            "非缓存输入、缓存命中输入和输出分别计价。支持精确模型名，或 gpt-5-* 这类后缀通配。\n"
-            "价格由你填写，程序不会联网获取；0 表示按零价格估算。"
-        )
-        note.setObjectName("muted")
+        layout.setContentsMargins(26, 24, 26, 22)
+        layout.setSpacing(14)
+        layout.addWidget(label("模型价格设置", "dialogTitle"))
+        note = label("按每百万 Tokens 定价。可填写完整模型名称或以 * 结尾的前缀，例如 gpt-5-*。单价填 0 表示免费。", "muted")
+        note.setWordWrap(True)
         layout.addWidget(note)
-        form = QFormLayout()
+        form = QHBoxLayout()
         self.currency = QLineEdit(config.currency)
         self.symbol = QLineEdit(config.currency_symbol)
         self.symbol.setMaxLength(5)
-        self.symbol.setMaximumWidth(100)
-        form.addRow("货币代码", self.currency)
-        form.addRow("金额符号", self.symbol)
+        for title, field in (("货币代码", self.currency), ("金额符号", self.symbol)):
+            field.setAccessibleName(title)
+            field.setMaximumWidth(100)
+            form.addWidget(QLabel(title))
+            form.addWidget(field)
+            form.addSpacing(14)
+        form.addStretch()
+        form.addWidget(button("添加模型", "plus", lambda: self.add_row()))
         layout.addLayout(form)
+        card = Card()
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(16, 15, 12, 14)
+        card_layout.setSpacing(10)
         header = QHBoxLayout()
-        for text, stretch in (("模型 / 通配规则", 3), ("输入", 2), ("缓存输入", 2), ("输出", 2), ("", 0)):
-            label = QLabel(text)
-            label.setObjectName("eyebrow")
-            header.addWidget(label, stretch)
-        layout.addLayout(header)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setMinimumHeight(140)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        header.setContentsMargins(0, 0, 46, 0)
+        header.setSpacing(10)
+        for text, stretch in (("模型 / 通配规则", 3), ("非缓存输入", 2), ("缓存输入", 2), ("输出", 2)):
+            caption = label(text, "eyebrow")
+            if stretch == 2:
+                caption.setAlignment(Qt.AlignmentFlag.AlignRight)
+                caption.setContentsMargins(0, 0, 10, 0)
+            header.addWidget(caption, stretch)
+        card_layout.addLayout(header)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setMinimumHeight(140)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         rows_container = QWidget()
         self.rows_layout = QVBoxLayout(rows_container)
         self.rows_layout.setContentsMargins(0, 0, 0, 0)
-        self.rows_layout.setSpacing(8)
-        scroll.setWidget(rows_container)
-        layout.addWidget(scroll, 1)
-        add = QPushButton("＋ 添加模型")
-        add.setObjectName("secondaryButton")
-        add.clicked.connect(lambda: self.add_row())
-        layout.addWidget(add, alignment=Qt.AlignmentFlag.AlignLeft)
-        config_path = QLabel(f"保存到：{self.path}")
-        config_path.setObjectName("muted")
+        self.rows_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.rows_layout.setSpacing(9)
+        self.scroll.setWidget(rows_container)
+        card_layout.addWidget(self.scroll, 1)
+        layout.addWidget(card, 1)
+        actions = QHBoxLayout()
+        config_path = label(f"保存到 {self.path}", "muted")
+        config_path.setToolTip(str(self.path))
         config_path.setWordWrap(True)
-        layout.addWidget(config_path)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        save = buttons.addButton("保存并重新计算", QDialogButtonBox.ButtonRole.AcceptRole)
-        buttons.rejected.connect(self.reject)
-        save.clicked.connect(self.save)
-        layout.addWidget(buttons)
+        actions.addWidget(config_path, 1)
+        cancel = QPushButton("取消")
+        cancel.clicked.connect(self.reject)
+        actions.addWidget(cancel)
+        actions.addWidget(button("保存并重新计算", "refresh", self.save, "primaryButton"))
+        layout.addLayout(actions)
         for name, price in config.models.items():
             self.add_row(name, price)
         if not config.models:
@@ -828,6 +593,8 @@ class PriceDialog(QDialog):
     def add_row(self, name: str = "", price: ModelPrice | None = None):
         price = price or ModelPrice(Decimal(0), Decimal(0), Decimal(0))
         row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(10)
         widgets: dict[str, QLineEdit] = {}
         for field, value, stretch in (
             ("name", name, 3),
@@ -841,7 +608,10 @@ class PriceDialog(QDialog):
                 editor.setAlignment(Qt.AlignmentFlag.AlignRight)
             row.addWidget(editor, stretch)
             widgets[field] = editor
-        remove = QPushButton("×")
+        remove = QPushButton()
+        remove.setIcon(icon("trash"))
+        remove.setCursor(Qt.CursorShape.PointingHandCursor)
+        remove.setAccessibleName("移除此模型")
         remove.setObjectName("iconButton")
         remove.setToolTip("移除此模型")
         remove.setFixedSize(34, 34)
@@ -849,7 +619,9 @@ class PriceDialog(QDialog):
         container = QWidget()
         container.setLayout(row)
         self.rows_layout.addWidget(container)
-        widgets["name"].setFocus() if not name else None
+        if not name:
+            widgets["name"].setFocus()
+            self.scroll.ensureWidgetVisible(container)
         self.rows.append(widgets)
         remove.clicked.connect(lambda: self.remove_row(container, widgets))
 
@@ -909,13 +681,19 @@ class CostDetailMixin:
         layout.addWidget(title)
         body = QHBoxLayout()
         body.setSpacing(12)
-        chart = CostBreakdownChart()
+        chart = RingChart()
         parts, unpriced = aggregate_cost_breakdown(records, config)
-        chart.set_parts(parts.items(), config.currency_symbol)
-        body.addWidget(chart, 3)
+        chart.set_parts([
+            (name, money(amount, config.currency_symbol, 6), ratio) for name, amount, ratio in parts.items()
+        ], "合计" if parts.total else "无已计费用量", money(parts.total, config.currency_symbol, 3) if parts.total else "—")
+        body.addWidget(chart, 2)
 
         table = QTableWidget(0, 5)
-        table.setHorizontalHeaderLabels(["计费项", "tokens", "单价 / 百万", "费用", "占比"])
+        table.setHorizontalHeaderLabels(["计费项", "Tokens", "单价 / 百万", "费用", "占比"])
+        table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        table.horizontalHeaderItem(0).setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        table.verticalHeader().setDefaultSectionSize(38)
+        table.horizontalHeader().setFixedHeight(36)
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for column in range(1, 5):
             table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
@@ -938,7 +716,9 @@ class CostDetailMixin:
         for name, token_count, price, amount in rows:
             row = table.rowCount()
             table.insertRow(row)
-            table.setItem(row, 0, table_item(name))
+            part = table_item(name)
+            part.setIcon(icon("dot", PART_COLORS[row]))
+            table.setItem(row, 0, part)
             table.setItem(row, 1, NumericItem(tokens(token_count), token_count))
             table.setItem(row, 2, table_item(
                 money(price, config.currency_symbol, 4) if price is not None else price_hint,
@@ -956,9 +736,9 @@ class CostDetailMixin:
         table.setItem(total_row, 2, table_item("—", True))
         table.setItem(total_row, 3, NumericItem(money(parts.total, config.currency_symbol, 6), parts.total))
         table.setItem(total_row, 4, NumericItem("100.0%" if parts.total else "—", Decimal(1)))
-        table.setMinimumHeight(158)
-        table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        body.addWidget(table, 4)
+        table.setFixedHeight(36 + 4 * 38)
+        table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        body.addWidget(table, 5, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(body, 1)
         if unpriced:
             warn = QLabel(f"另有 {tokens(unpriced)} tokens 未配置价格，未计入以上金额。")
@@ -992,7 +772,8 @@ class TurnDialog(QDialog, CostDetailMixin):
     def __init__(self, turn: Turn, config: PriceConfig, parent=None):
         super().__init__(parent)
         self.setWindowTitle("任务用量明细")
-        self.resize(920, 640)
+        self.setMinimumWidth(760)
+        self.resize(920, 540)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 24, 28, 22)
         title = QLabel(turn.summary_text(80))
@@ -1034,19 +815,28 @@ class SessionDialog(QDialog, CostDetailMixin):
     def __init__(self, session: Session, config: PriceConfig, parent=None, *, parent_title: str = ""):
         super().__init__(parent)
         self.setWindowTitle("会话用量明细")
-        self.resize(1180, 770)
+        self.setMinimumWidth(760)
+        self.resize(QSize(1180, 750).boundedTo(self.screen().availableSize() - QSize(20, 48)))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 26, 28, 24)
-        title = QLabel(session.title)
+        title = QLabel(text_preview(session.title, 80))
+        title.setToolTip(html_escape(session.title))
         title.setObjectName("dialogTitle")
         title.setTextFormat(Qt.TextFormat.PlainText)
         title.setWordWrap(True)
         layout.addWidget(title)
         usage = session.usage
+        stats = label(
+            f"{display_time(session.start)}  →  {display_time(session.end)}    ·    "
+            f"API 调用 {len(session.records):,} 次    ·    缓存命中率 {cache_rate_text(usage)}    ·    {session.workspace}",
+            "muted",
+        )
+        stats.setToolTip(f"缓存命中 {usage.cached_input_tokens:,} / {usage.input_tokens:,} 输入 Tokens")
+        stats.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        stats.setWordWrap(True)
+        layout.addWidget(stats)
+        layout.addSpacing(8)
         lines = [
-            f"{display_time(session.start)}  →  {display_time(session.end)}",
-            f"API 调用 {len(session.records)} 次 · 缓存命中率 {cache_rate_text(usage)}"
-            f"（{tokens(usage.cached_input_tokens)} / {tokens(usage.input_tokens)} 输入 tokens）",
             f"会话 ID：{session.session_id}",
         ]
         if session.subagent:
@@ -1066,18 +856,18 @@ class SessionDialog(QDialog, CostDetailMixin):
                     parent_label += f" · {text_preview(parent_title, 48)}"
                 lines.append(parent_label)
         lines.append(f"文件：{session.path}")
-        metadata = QLabel("\n".join(lines))
+        if session.cwd:
+            lines.append(f"工作目录：{session.cwd}")
+        metadata = QLabel("\n\n".join(lines))
+        metadata.setMargin(18)
+        metadata.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         metadata.setObjectName("muted")
         metadata.setTextFormat(Qt.TextFormat.PlainText)
         metadata.setWordWrap(True)
         metadata.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(metadata)
-        if session.cwd:
-            cwd = QLabel(f"工作目录：{session.cwd}")
-            cwd.setTextFormat(Qt.TextFormat.PlainText)
-            cwd.setWordWrap(True)
-            cwd.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            layout.addWidget(cwd)
+        info = QScrollArea()
+        info.setWidgetResizable(True)
+        info.setWidget(metadata)
         layout.addWidget(self.build_cost_block(session.records, config, usage))
         tabs = QTabWidget()
         tabs.setDocumentMode(True)
@@ -1091,17 +881,20 @@ class SessionDialog(QDialog, CostDetailMixin):
         turn_label = "执行轮次" if session.is_subagent else "任务轮次"
         tabs.addTab(turn_page, f"{turn_label}（{session.turn_count}）")
         tabs.addTab(self.build_model_table(session, config), "按模型")
-        tabs.setMinimumHeight(240)
+        tabs.addTab(info, "会话信息")
+        tabs.setMinimumHeight(152)
         layout.addWidget(tabs, 1)
         hint = QLabel(f"双击{turn_label}可查看消息与用量。用量按当前筛选统计，时间取自原始日志。")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
-        layout.addWidget(hint)
+        footer = QHBoxLayout()
+        footer.addWidget(hint, 1)
+        layout.addLayout(footer)
         buttons = QDialogButtonBox()
         close = buttons.addButton("关闭", QDialogButtonBox.ButtonRole.AcceptRole)
         close.setObjectName("primaryButton")
         buttons.accepted.connect(self.accept)
-        layout.addWidget(buttons)
+        footer.addWidget(buttons)
 
     def build_turn_table(self, session: Session, config: PriceConfig) -> QTableWidget:
         table = HoverTable(session.turn_count, 12)
@@ -1195,6 +988,8 @@ class SessionDialog(QDialog, CostDetailMixin):
     def build_model_table(self, session: Session, config: PriceConfig) -> QTableWidget:
         table = HoverTable(0, 7)
         table.setHorizontalHeaderLabels(["模型", "非缓存输入", "缓存输入", "缓存命中率", "输出", "API 调用", "估算费用"])
+        table.setShowGrid(False)
+        table.verticalHeader().setDefaultSectionSize(40)
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for column in range(1, 7):
             table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
@@ -1230,6 +1025,7 @@ class LedgerWindow(QMainWindow):
         self.config_path = config_path
         self.config = config
         self.sessions: list[Session] = []
+        self.summary = LedgerSummary([], config)
         self.filtered: list[Session] = []
         self.current_page = 0
         self.scan_generation = 0
@@ -1241,7 +1037,10 @@ class LedgerWindow(QMainWindow):
         self.closing = False
         self.setWindowTitle("Codex Session Ledger")
         self.resize(1380, 880)
-        self.setMinimumSize(1060, 700)
+        self.setMinimumSize(980, 620)
+        screen = self.screen()
+        if screen:
+            self.resize(self.size().boundedTo(screen.availableSize() - QSize(20, 48)))
         self.build_ui()
         self.create_actions()
         QTimer.singleShot(50, self.start_scan_if_needed)
@@ -1252,99 +1051,106 @@ class LedgerWindow(QMainWindow):
         root_layout = QHBoxLayout(central)
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
-        root_layout.addWidget(self.build_sidebar())
+        self.sidebar = self.build_sidebar()
+        root_layout.addWidget(self.sidebar)
         content = QVBoxLayout()
-        content.setContentsMargins(32, 26, 32, 20)
-        content.setSpacing(18)
+        self.content_layout = content
+        content.setContentsMargins(26, 21, 26, 12)
+        content.setSpacing(15)
         root_layout.addLayout(content, 1)
 
         header = QHBoxLayout()
-        self.heading = QLabel("费用总览")
-        self.heading.setObjectName("pageTitle")
+        header.setSpacing(10)
+        self.heading = label("费用总览", "pageTitle")
         header.addWidget(self.heading)
         header.addStretch()
-        self.export_button = QPushButton("导出 CSV")
-        self.export_button.setObjectName("secondaryButton")
-        self.export_button.clicked.connect(self.export_csv)
+        self.export_button = button("导出 CSV", "export", self.export_csv)
+        self.export_button.setEnabled(False)
         header.addWidget(self.export_button)
-        self.refresh_button = QPushButton("重新扫描")
-        self.refresh_button.setObjectName("primaryButton")
-        self.refresh_button.clicked.connect(self.start_scan)
+        self.refresh_button = button("重新扫描", "refresh", self.start_scan, "primaryButton")
+        self.refresh_button.setToolTip("重新扫描  (F5)")
         header.addWidget(self.refresh_button)
         content.addLayout(header)
 
-        source_row = QHBoxLayout()
-        self.source_edit = QLineEdit(str(self.root_path))
-        self.source_edit.setClearButtonEnabled(True)
-        self.source_edit.setAccessibleName("JSONL 来源路径")
-        self.source_edit.setPlaceholderText("选择 Codex sessions 文件夹或一个 .jsonl 文件")
-        self.source_edit.returnPressed.connect(self.start_scan)
-        source_row.addWidget(self.source_edit, 1)
-        browse = QPushButton("选择目录…")
-        browse.setObjectName("secondaryButton")
-        browse.clicked.connect(self.browse)
-        source_row.addWidget(browse)
-        browse_file = QPushButton("选择文件…")
-        browse_file.setObjectName("secondaryButton")
-        browse_file.clicked.connect(self.browse_file)
-        source_row.addWidget(browse_file)
-        content.addLayout(source_row)
-
         self.filter_bar = QFrame()
-        filter_layout = QHBoxLayout(self.filter_bar)
-        filter_layout.setContentsMargins(0, 0, 0, 0)
-        filter_layout.setSpacing(10)
-        self.period = QComboBox()
+        filters = QHBoxLayout(self.filter_bar)
+        filters.setContentsMargins(0, 0, 0, 0)
+        filters.setSpacing(10)
+        self.search = QLineEdit()
+        self.search.setObjectName("search")
+        self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText("搜索提问、智能体、ID、路径或模型")
+        self.search.setAccessibleName("搜索会话")
+        self.search.setToolTip("搜索提问、智能体、ID、路径或模型  (Ctrl+F)")
+        self.search.addAction(icon("search"), QLineEdit.ActionPosition.LeadingPosition)
+        self.search_timer = QTimer(self)
+        self.search_timer.setSingleShot(True)
+        self.search_timer.setInterval(200)
+        self.search_timer.timeout.connect(self.apply_filters)
+        self.search.textChanged.connect(lambda: self.search_timer.start())
+        self.search.returnPressed.connect(self.apply_filters)
+        filters.addWidget(self.search, 1)
+        self.period = FilterCombo("calendar", 144)
+        self.period.setAccessibleName("日期范围")
         self.period.addItems(["全部时间", "今天", "最近 7 天", "最近 30 天", "自定义范围"])
-        self.period.setMinimumWidth(126)
         self.period.currentIndexChanged.connect(self.period_changed)
-        filter_layout.addWidget(self.period)
-        self.model_filter = QComboBox()
-        self.model_filter.setMinimumWidth(155)
+        filters.addWidget(self.period)
+        self.model_filter = FilterCombo("cube", 166)
+        self.model_filter.setAccessibleName("模型")
         self.model_filter.addItem("全部模型", "")
         self.model_filter.currentIndexChanged.connect(self.apply_filters)
-        filter_layout.addWidget(self.model_filter)
-        self.session_kind_filter = QComboBox()
+        filters.addWidget(self.model_filter)
+        self.session_kind_filter = FilterCombo("sessions", 133)
         self.session_kind_filter.setAccessibleName("会话类型")
         self.session_kind_filter.addItem("全部会话", None)
         self.session_kind_filter.addItem("主会话", False)
         self.session_kind_filter.addItem("子智能体", True)
-        self.session_kind_filter.setMinimumWidth(106)
         self.session_kind_filter.currentIndexChanged.connect(self.apply_filters)
-        filter_layout.addWidget(self.session_kind_filter)
-        self.search = QLineEdit()
-        self.search.setClearButtonEnabled(True)
-        self.search.setPlaceholderText("搜索提问、智能体、ID、路径或模型")
-        self.search.setMinimumWidth(210)
-        self.search_timer = QTimer(self)
-        self.search_timer.setSingleShot(True)
-        self.search_timer.setInterval(280)
-        self.search_timer.timeout.connect(self.apply_filters)
-        self.search.textChanged.connect(lambda: self.search_timer.start())
-        filter_layout.addWidget(self.search, 1)
+        filters.addWidget(self.session_kind_filter)
+        self.reset_button = button("", "reset", self.reset_filters)
+        self.reset_button.setToolTip("重置全部筛选")
+        self.reset_button.setAccessibleName("重置全部筛选")
+        self.reset_button.setFixedWidth(38)
+        self.reset_button.hide()
+        filters.addWidget(self.reset_button)
         content.addWidget(self.filter_bar)
 
         self.date_filter_bar = QWidget()
         date_layout = QHBoxLayout(self.date_filter_bar)
         date_layout.setContentsMargins(0, 0, 0, 0)
-        date_layout.addWidget(QLabel("日期范围"))
-        self.start_date = QDateEdit(QDate.currentDate())
-        self.end_date = QDateEdit(QDate.currentDate())
+        date_layout.addStretch()
+        self.start_date = CalendarEdit(QDate.currentDate())
+        self.end_date = CalendarEdit(QDate.currentDate())
         for editor, name in ((self.start_date, "开始日期"), (self.end_date, "结束日期")):
+            date_layout.addWidget(label(name, "muted"))
             editor.setAccessibleName(name)
             editor.setCalendarPopup(True)
             editor.setDisplayFormat("yyyy-MM-dd")
             editor.dateChanged.connect(self.apply_filters)
             date_layout.addWidget(editor)
-        date_layout.addStretch()
         self.date_filter_bar.hide()
         content.addWidget(self.date_filter_bar)
 
-        self.empty_state = QLabel()
-        self.empty_state.setObjectName("emptyState")
+        self.unpriced = label("", "warning")
+        self.unpriced.setWordWrap(True)
+        self.unpriced.hide()
+        content.addWidget(self.unpriced)
+        self.placeholder = Card()
+        blank = QVBoxLayout(self.placeholder)
+        blank.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        blank.setSpacing(14)
+        illustration = QLabel()
+        illustration.setPixmap(icon("layers", "#91A3FF").pixmap(QSize(48, 48), self.devicePixelRatioF()))
+        blank.addWidget(illustration, alignment=Qt.AlignmentFlag.AlignCenter)
+        self.empty_state = label("正在读取本地会话…", "emptyState")
+        self.empty_state.setMinimumWidth(480)
         self.empty_state.setWordWrap(True)
-        self.empty_state.hide()
-        content.addWidget(self.empty_state)
+        self.empty_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        blank.addWidget(self.empty_state)
+        self.empty_action = button("选择数据源", "folder", self.resolve_empty)
+        self.empty_action.hide()
+        blank.addWidget(self.empty_action, alignment=Qt.AlignmentFlag.AlignCenter)
+        content.addWidget(self.placeholder, 1)
 
         self.stack = QStackedWidget()
         self.stack.addWidget(self.build_overview())
@@ -1353,33 +1159,46 @@ class LedgerWindow(QMainWindow):
         self.stack.addWidget(self.build_days_page())
         self.stack.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         self.content_scroll = QScrollArea()
-        self.content_scroll.setObjectName("contentScroll")
         self.content_scroll.setWidgetResizable(True)
         self.content_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.content_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.content_scroll.setWidget(self.stack)
+        self.content_scroll.hide()
         content.addWidget(self.content_scroll, 1)
         self.stack.currentChanged.connect(self.update_scroll_policy)
         self.update_scroll_policy()
         footer = QHBoxLayout()
-        self.status = QLabel("准备扫描本地会话…")
-        self.status.setObjectName("muted")
-        self.status.setTextFormat(Qt.TextFormat.PlainText)
-        self.scan_details_button = QPushButton("扫描详情")
-        self.scan_details_button.setObjectName("textButton")
-        self.scan_details_button.clicked.connect(self.show_scan_details)
+        footer.setSpacing(8)
+        self.status_dot = QLabel()
+        self.status_dot.setFixedSize(7, 7)
+        self.status = label("准备扫描本地会话…", "muted")
+        self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.scan_details_button = button("扫描详情", "file", self.show_scan_details, "textButton")
         self.scan_details_button.hide()
         self.progress = QProgressBar()
         self.progress.setFixedWidth(140)
         self.progress.setTextVisible(False)
-        self.progress.setVisible(False)
+        self.progress.hide()
+        self.last_scan = label("", "muted")
+        footer.addWidget(self.status_dot)
         footer.addWidget(self.status, 1)
         footer.addWidget(self.scan_details_button)
         footer.addWidget(self.progress)
+        footer.addWidget(self.last_scan)
         content.addLayout(footer)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        narrow = self.width() < 1170
+        margin = 16 if narrow else 26
+        self.sidebar.setFixedWidth(180 if narrow else 202)
+        self.content_layout.setContentsMargins(margin, 21, margin, 12)
+        widths = (144, 112, 104, 97, 96) if narrow else (158, 135, 122, 124, 124)
+        for i, width in enumerate(widths, 1):
+            self.recent_table.setColumnWidth(i, width)
+        self.search.setPlaceholderText("搜索会话" if narrow else "搜索提问、智能体、ID、路径或模型")
+
     def update_scroll_policy(self):
-        """表格页用自身滚动条；总览页内容固定，交给外层滚动区。"""
         is_overview = self.stack.currentIndex() == 0
         self.stack.setMinimumHeight(self.stack.widget(0).minimumSizeHint().height() if is_overview else 0)
         self.content_scroll.setVerticalScrollBarPolicy(
@@ -1391,152 +1210,237 @@ class LedgerWindow(QMainWindow):
     def build_sidebar(self) -> QWidget:
         side = QFrame()
         side.setObjectName("sidebar")
-        side.setFixedWidth(224)
         layout = QVBoxLayout(side)
-        layout.setContentsMargins(18, 30, 18, 24)
-        layout.setSpacing(8)
-        mark = QLabel("C / L")
-        mark.setObjectName("brandMark")
-        layout.addWidget(mark)
-        brand = QLabel("CODEX\nSESSION LEDGER")
-        brand.setObjectName("brand")
-        layout.addWidget(brand)
+        layout.setContentsMargins(14, 24, 14, 18)
+        layout.setSpacing(4)
+        brand = QHBoxLayout()
+        brand.setContentsMargins(7, 0, 0, 0)
+        mark = QLabel()
+        mark.setPixmap(icon("logo").pixmap(QSize(42, 42), self.devicePixelRatioF()))
+        brand.addWidget(mark)
+        wordmark = QVBoxLayout()
+        wordmark.setSpacing(0)
+        wordmark.addWidget(label("Codex", "brand"))
+        wordmark.addWidget(label("Session Ledger", "brandSub"))
+        brand.addLayout(wordmark, 1)
+        layout.addLayout(brand)
         layout.addSpacing(30)
+        layout.addWidget(label("数据分析", "navSection"))
         self.nav = QListWidget()
         self.nav.setObjectName("navigation")
-        self.nav.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.nav.setSpacing(4)
-        self.nav.setIconSize(QSize(18, 18))
-        for text in ("费用总览", "会话明细", "模型统计", "每日统计"):
-            item = QListWidgetItem(text)
-            item.setSizeHint(QSize(180, 44))
+        self.nav.setSpacing(3)
+        self.nav.setIconSize(QSize(19, 19))
+        for text, glyph in (("费用总览", "dashboard"), ("会话明细", "chat"), ("模型统计", "cube"), ("每日统计", "calendar")):
+            item = QListWidgetItem(icon(glyph, MUTED, ACCENT), text)
+            item.setSizeHint(QSize(150, 44))
             self.nav.addItem(item)
         self.nav.currentRowChanged.connect(self.change_page)
         self.nav.setCurrentRow(0)
+        self.nav.setCursor(Qt.CursorShape.PointingHandCursor)
         self.nav.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.nav.setMinimumHeight(4 * 44 + 6 * 4 + 12)
-        self.nav.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        self.nav.setFixedHeight(205)
         layout.addWidget(self.nav)
         layout.addStretch()
+        layout.addWidget(button("  模型价格设置", "sliders", self.edit_prices, "sideButton"))
+        layout.addWidget(button("  计费说明", "help", self.show_help, "sideButton"))
+        layout.addSpacing(10)
         divider = QFrame()
-        divider.setObjectName("sideDivider")
+        divider.setObjectName("divider")
         divider.setFixedHeight(1)
         layout.addWidget(divider)
-        price = QPushButton("模型价格设置")
-        price.setObjectName("sideButton")
-        price.clicked.connect(self.edit_prices)
-        layout.addWidget(price)
-        formula = QPushButton("计费口径与说明")
-        formula.setObjectName("sideButton")
-        formula.clicked.connect(self.show_help)
-        layout.addWidget(formula)
+        layout.addSpacing(12)
+        source = QPushButton()
+        source.setObjectName("source")
+        source.setFixedHeight(64)
+        source.setCursor(Qt.CursorShape.PointingHandCursor)
+        source.clicked.connect(self.choose_source)
+        source_layout = QHBoxLayout(source)
+        source_layout.setContentsMargins(12, 6, 10, 6)
+        source_layout.setSpacing(10)
+        self.source_icon = QLabel()
+        source_layout.addWidget(self.source_icon)
+        info = QVBoxLayout()
+        info.setSpacing(2)
+        info.addWidget(label("本地数据源", "sourceTitle"))
+        self.source_name = label("", "muted")
+        self.source_name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        info.addWidget(self.source_name)
+        source_layout.addLayout(info, 1)
+        chevron = QLabel()
+        chevron.setPixmap(icon("next").pixmap(QSize(15, 15), self.devicePixelRatioF()))
+        source_layout.addWidget(chevron)
+        layout.addWidget(source)
+        self.source_button = source
+        self.source_dialog = QDialog(self)
+        self.source_dialog.setWindowTitle("选择数据源")
+        self.source_dialog.setMinimumWidth(580)
+        form = QVBoxLayout(self.source_dialog)
+        form.setContentsMargins(24, 22, 24, 22)
+        form.setSpacing(14)
+        form.addWidget(label("本地数据源", "dialogTitle"))
+        form.addWidget(label("可输入目录或单个 JSONL 文件路径。扫描只读取本地日志。", "muted"))
+        self.source_edit = QLineEdit(str(self.root_path))
+        self.source_edit.setClearButtonEnabled(True)
+        self.source_edit.setAccessibleName("JSONL 来源路径")
+        form.addWidget(self.source_edit)
+        actions = QHBoxLayout()
+        actions.addWidget(button("选择目录", "folder", self.browse))
+        actions.addWidget(button("选择文件", "file", self.browse_file))
+        actions.addStretch()
+        scan = button("开始扫描", "refresh", self.source_dialog.accept, "primaryButton")
+        scan.setDefault(True)
+        actions.addWidget(scan)
+        form.addLayout(actions)
+        self.update_source()
         return side
+
+    def update_source(self):
+        path = self.root_path
+        glyph = "file" if path.suffix.lower() == ".jsonl" else "folder"
+        self.source_icon.setPixmap(icon(glyph, ACCENT).pixmap(QSize(20, 20), self.devicePixelRatioF()))
+        self.source_name.setText(self.source_name.fontMetrics().elidedText(
+            path.name or str(path), Qt.TextElideMode.ElideMiddle, 75,
+        ))
+        self.source_button.setToolTip(f"{path}\n点击切换数据源")
+        self.source_button.setAccessibleName(f"切换本地数据源 {path}")
+
+    def choose_source(self):
+        self.source_edit.setText(str(self.root_path))
+        self.source_edit.setFocus()
+        self.source_edit.selectAll()
+        if self.source_dialog.exec():
+            self.start_scan()
+        else:
+            self.source_edit.setText(str(self.root_path))
 
     def build_overview(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 2, 0, 0)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(16)
         cards = QHBoxLayout()
-        cards.setSpacing(12)
-        self.total_card = MetricCard("估算总支出", ACCENT, large=True)
-        self.call_card = MetricCard("API 调用", "#4979B8")
-        self.token_card = MetricCard("处理 tokens", "#9271B5")
-        self.cache_card = MetricCard("缓存命中率", "#C68A49")
-        cards.addWidget(self.total_card, 2)
-        cards.addWidget(self.call_card, 1)
-        cards.addWidget(self.token_card, 1)
-        cards.addWidget(self.cache_card, 1)
+        cards.setSpacing(14)
+        self.total_card = MetricCard("估算总支出", "wallet", "#FFFFFF", "rgba(255,255,255,38)", primary=True)
+        self.call_card = MetricCard("API 调用", "pulse", "#367CF7", "#EAF3FF")
+        self.token_card = MetricCard("Token 总量", "layers", "#8754EA", "#F1ECFF")
+        self.cache_card = MetricCard("缓存命中率", "gauge", "#079881", "#E0F8F2")
+        for card in (self.total_card, self.call_card, self.token_card, self.cache_card):
+            cards.addWidget(card, 1)
         layout.addLayout(cards)
+
         lower = QHBoxLayout()
         lower.setSpacing(16)
         chart_card = Card()
         chart_layout = QVBoxLayout(chart_card)
-        chart_layout.setContentsMargins(22, 18, 22, 16)
+        chart_layout.setContentsMargins(17, 15, 17, 12)
         title_row = QHBoxLayout()
-        title = QLabel("近 14 个活跃日")
-        title.setObjectName("sectionTitle")
-        title_row.addWidget(title)
+        title_row.setSpacing(10)
+        title_row.addWidget(label("每日趋势", "sectionTitle"))
+        title_row.addWidget(label("近 14 个活跃日", "muted"))
         title_row.addStretch()
-        unit = QLabel("估算支出")
-        unit.setObjectName("muted")
-        title_row.addWidget(unit)
+        switch = QFrame()
+        switch.setObjectName("switch")
+        segments = QHBoxLayout(switch)
+        segments.setContentsMargins(3, 3, 3, 3)
+        segments.setSpacing(0)
+        self.chart_modes = QButtonGroup(self)
+        for i, text in enumerate(("费用", "Tokens", "调用")):
+            tab = QPushButton(text)
+            tab.setObjectName("segment")
+            tab.setCursor(Qt.CursorShape.PointingHandCursor)
+            tab.setCheckable(True)
+            tab.setChecked(i == 0)
+            self.chart_modes.addButton(tab, i)
+            segments.addWidget(tab)
+        self.chart_modes.idClicked.connect(self.update_chart)
+        title_row.addWidget(switch)
         chart_layout.addLayout(title_row)
         self.chart = SpendChart()
-        chart_layout.addWidget(self.chart)
-        lower.addWidget(chart_card, 3)
-        breakdown_card = Card()
-        breakdown_layout = QVBoxLayout(breakdown_card)
-        breakdown_layout.setContentsMargins(22, 18, 22, 16)
-        breakdown_title = QLabel("Token 去向")
-        breakdown_title.setObjectName("sectionTitle")
-        breakdown_layout.addWidget(breakdown_title)
-        token_grid = QGridLayout()
-        token_grid.setHorizontalSpacing(20)
-        token_grid.setVerticalSpacing(9)
-        self.breakdown_values: dict[str, QLabel] = {}
-        for row, (key, label) in enumerate(
-            (
-                ("uncached", "非缓存输入"),
-                ("cached", "缓存输入"),
-                ("output", "模型输出"),
-                ("reasoning", "其中思考"),
-            )
-        ):
-            caption = QLabel(label)
-            caption.setObjectName("breakdownKey")
-            caption.setFixedHeight(20)
-            value = QLabel("—")
-            value.setObjectName("breakdownValue")
-            value.setFixedHeight(20)
+        self.trend_days = []
+        self.all_unpriced = False
+        self.chart.day_clicked.connect(lambda i: self.show_day(self.trend_days[i][0]))
+        chart_layout.addWidget(self.chart, 1)
+        lower.addWidget(chart_card, 65)
+
+        breakdown = Card()
+        breakdown.setMinimumWidth(294)
+        parts = QVBoxLayout(breakdown)
+        parts.setContentsMargins(18, 18, 18, 17)
+        parts.setSpacing(10)
+        parts.addWidget(label("Token 构成", "sectionTitle"))
+        body = QHBoxLayout()
+        body.setSpacing(15)
+        self.token_ring = RingChart()
+        body.addWidget(self.token_ring, 1)
+        legend = QGridLayout()
+        legend.setVerticalSpacing(2)
+        legend.setHorizontalSpacing(8)
+        legend.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        self.breakdown_values = {}
+        for i, (key, text) in enumerate((("cached", "缓存输入"), ("uncached", "非缓存输入"), ("output", "模型输出"))):
+            dot = QLabel()
+            dot.setFixedSize(9, 9)
+            dot.setStyleSheet(f"background: {PART_COLORS[(1, 0, 2)[i]]}; border-radius: 4px;")
+            legend.addWidget(dot, i * 2, 0)
+            legend.addWidget(label(text, "muted"), i * 2, 1)
+            value = label("—", "breakdownValue")
             value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            token_grid.addWidget(caption, row, 0)
-            token_grid.addWidget(value, row, 1, Qt.AlignmentFlag.AlignRight)
+            legend.addWidget(value, i * 2 + 1, 1)
             self.breakdown_values[key] = value
-        breakdown_layout.addLayout(token_grid)
-        breakdown_layout.addSpacing(10)
-        self.unpriced = QLabel("")
-        self.unpriced.setObjectName("warning")
-        self.unpriced.setWordWrap(True)
-        breakdown_layout.addWidget(self.unpriced)
-        breakdown_layout.addStretch()
-        prices = QPushButton("配置模型价格  →")
-        prices.setObjectName("textButton")
-        prices.clicked.connect(self.edit_prices)
-        breakdown_layout.addWidget(prices, alignment=Qt.AlignmentFlag.AlignLeft)
-        lower.addWidget(breakdown_card, 2)
+            if i < 2:
+                legend.setRowMinimumHeight(i * 2 + 1, 25)
+        body.addLayout(legend, 1)
+        parts.addLayout(body, 1)
+        divider = QFrame()
+        divider.setObjectName("divider")
+        divider.setFixedHeight(1)
+        parts.addWidget(divider)
+        reasoning = QHBoxLayout()
+        reasoning.addWidget(label("输出中思考占比", "muted"))
+        value = label("—", "caption")
+        value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        reasoning.addWidget(value, 1, Qt.AlignmentFlag.AlignRight)
+        self.breakdown_values["reasoning"] = value
+        parts.addLayout(reasoning)
+        lower.addWidget(breakdown, 35)
         layout.addLayout(lower, 1)
-        recent = ClickableCard()
-        recent.clicked.connect(lambda: self.change_page(1))
+
+        recent = Card()
         recent_layout = QVBoxLayout(recent)
-        recent_layout.setContentsMargins(22, 16, 22, 12)
-        recent_title = QLabel("最近会话   ·   查看全部 →")
-        recent_title.setObjectName("sectionTitle")
-        recent_layout.addWidget(recent_title)
+        recent_layout.setSpacing(0)
+        recent_layout.setContentsMargins(1, 0, 1, 6)
+        heading = QHBoxLayout()
+        heading.setContentsMargins(18, 11, 16, 11)
+        heading.addWidget(label("最近会话", "sectionTitle"))
+        heading.addStretch()
+        view_all = button("查看全部", "arrow", lambda: self.change_page(1), "textButton")
+        view_all.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        heading.addWidget(view_all)
+        recent_layout.addLayout(heading)
         self.recent_table = self.create_table(
-            ["会话 / 工作目录", "开始时间", "模型", "Tokens", "缓存命中率", "估算费用"]
+            ["会话 / 工作目录", "开始时间", "模型", "Tokens", "缓存命中率", "估算费用"], text_columns=3,
         )
-        self.recent_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for column in range(1, 6):
-            self.recent_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
-        self.recent_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-        self.recent_table.setColumnWidth(2, 116)
-        self.recent_table.setSortingEnabled(False)
-        self.recent_table.verticalHeader().setDefaultSectionSize(32)
-        self.recent_table.setFixedHeight(168)
-        self.recent_table.setObjectName("compactTable")
-        self.recent_table.doubleClicked.connect(self.open_selected_session)
-        recent_layout.addWidget(self.recent_table)
+        table = self.recent_table
+        table.setObjectName("compactTable")
+        table.setItemDelegateForColumn(0, SessionDelegate(table))
+        table.setItemDelegateForColumn(4, MeterDelegate(table, "#15B49F"))
+        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        table.setSortingEnabled(False)
+        table.verticalHeader().setDefaultSectionSize(50)
+        table.horizontalHeader().setFixedHeight(34)
+        table.setFixedHeight(34 + 4 * 50)
+        table.doubleClicked.connect(self.open_selected_session)
+        recent_layout.addWidget(table)
         layout.addWidget(recent)
         return page
 
-    def create_table(self, headers: list[str]) -> QTableWidget:
+    def create_table(self, headers: list[str], text_columns=1) -> QTableWidget:
         table = HoverTable(0, len(headers))
         table.setHorizontalHeaderLabels(headers)
+        table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         table.verticalHeader().setVisible(False)
-        table.verticalHeader().setDefaultSectionSize(36)
-        table.setAlternatingRowColors(True)
+        table.verticalHeader().setDefaultSectionSize(46)
         table.setShowGrid(False)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -1546,73 +1450,86 @@ class LedgerWindow(QMainWindow):
         table.horizontalHeader().setStretchLastSection(False)
         table.setWordWrap(False)
         table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        for column in range(len(headers)):
+            align = Qt.AlignmentFlag.AlignLeft if column < text_columns else Qt.AlignmentFlag.AlignRight
+            table.horizontalHeaderItem(column).setTextAlignment(align | Qt.AlignmentFlag.AlignVCenter)
         return table
 
-    def build_sessions_page(self) -> QWidget:
-        page = QWidget()
+    def table_page(self, table, caption, action=None):
+        page = Card()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 2, 0, 0)
-        layout.setSpacing(12)
+        layout.setContentsMargins(1, 1, 1, 8)
+        layout.setSpacing(0)
+        toolbar = QHBoxLayout()
+        toolbar.setContentsMargins(16, 14, 16, 14)
+        toolbar.addWidget(caption, 1)
+        if action:
+            toolbar.addWidget(action)
+        layout.addLayout(toolbar)
+        layout.addWidget(table, 1)
+        return page
+
+    def build_sessions_page(self) -> QWidget:
         self.session_table = self.create_table(
-            ["开始时间", "会话 / 工作目录", "模型", "任务轮次", "非缓存输入", "缓存输入", "缓存命中率", "输出", "API 调用", "估算费用"]
+            ["开始时间", "会话 / 工作目录", "模型", "任务轮次", "非缓存输入", "缓存输入", "缓存命中率", "输出", "API 调用", "估算费用"],
+            text_columns=3,
         )
-        header = self.session_table.horizontalHeader()
+        table = self.session_table
+        table.setItemDelegateForColumn(1, SessionDelegate(table))
+        table.setItemDelegateForColumn(6, MeterDelegate(table, "#15B49F"))
+        table.verticalHeader().setDefaultSectionSize(54)
+        header = table.horizontalHeader()
         header.setMinimumSectionSize(42)
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        for column, width in ((1, 250), (2, 108)):
+        for column, width in ((1, 224), (2, 110)):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
             header.resizeSection(column, width)
         header.moveSection(header.visualIndex(1), 0)
         header.moveSection(header.visualIndex(9), 1)
         header.setStretchLastSection(True)
         header.setSortIndicator(0, Qt.SortOrder.DescendingOrder)
-        self.session_table.doubleClicked.connect(self.open_selected_session)
-        layout.addWidget(self.session_table, 1)
-        self.session_summary = QLabel("")
-        self.session_summary.setObjectName("muted")
-        layout.addWidget(self.session_summary)
-        return page
+        table.doubleClicked.connect(self.open_selected_session)
+        self.session_summary = label("", "muted")
+        return self.table_page(table, self.session_summary)
 
     def build_models_page(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 2, 0, 0)
-        layout.setSpacing(12)
-        caption = QLabel("同一模型的所有会话合并；未配置价格时仍统计 tokens，但不计入金额。")
-        caption.setObjectName("muted")
-        layout.addWidget(caption)
         self.model_table = self.create_table(
             ["模型", "输入单价", "缓存单价", "输出单价", "非缓存输入", "缓存输入", "输出", "API 调用", "估算费用"]
         )
-        self.model_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for column in range(1, 9):
-            self.model_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
-        layout.addWidget(self.model_table, 1)
-        edit = QPushButton("编辑模型价格")
-        edit.setObjectName("secondaryButton")
-        edit.clicked.connect(self.edit_prices)
-        layout.addWidget(edit, alignment=Qt.AlignmentFlag.AlignLeft)
-        return page
+        table = self.model_table
+        self.model_meter = MeterDelegate(table)
+        table.setItemDelegateForColumn(8, self.model_meter)
+        header = table.horizontalHeader()
+        header.setMinimumSectionSize(88)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for column in range(1, 8):
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        header.resizeSection(8, 188)
+        table.horizontalHeaderItem(8).setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        header.setSortIndicator(8, Qt.SortOrder.DescendingOrder)
+        table.doubleClicked.connect(lambda index: self.show_model(table.item(index.row(), 0).text()))
+        caption = label("单价按每百万 Tokens 计算。双击模型查看对应会话。", "muted")
+        edit = button("编辑模型价格", "sliders", self.edit_prices, "textButton")
+        return self.table_page(table, caption, edit)
 
     def build_days_page(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 2, 0, 0)
-        layout.setSpacing(12)
-        caption = QLabel("按本机时区的自然日汇总 API 调用；可结合模型与路径筛选。")
-        caption.setObjectName("muted")
-        layout.addWidget(caption)
         self.day_table = self.create_table(
             ["日期", "会话数", "非缓存输入", "缓存输入", "输出", "API 调用", "估算费用"]
         )
-        for column in range(7):
-            self.day_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
-        layout.addWidget(self.day_table, 1)
-        return page
+        table = self.day_table
+        self.day_meter = MeterDelegate(table)
+        table.setItemDelegateForColumn(6, self.day_meter)
+        table.horizontalHeader().setMinimumSectionSize(112)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        table.horizontalHeader().setSortIndicator(0, Qt.SortOrder.DescendingOrder)
+        table.doubleClicked.connect(lambda index: self.show_day(table.item(index.row(), 0).text()))
+        return self.table_page(table, label("按本机时区汇总每日用量。双击日期查看当天的会话。", "muted"))
 
     def create_actions(self):
         for text, shortcut, slot in (
+            ("搜索会话", QKeySequence.StandardKey.Find, self.focus_search),
             ("选择目录", QKeySequence.StandardKey.Open, self.browse),
+            ("选择文件", "Ctrl+Shift+O", self.browse_file),
             ("重新扫描", QKeySequence.StandardKey.Refresh, self.start_scan),
             ("模型价格", "Ctrl+,", self.edit_prices),
             ("退出", QKeySequence.StandardKey.Quit, self.close),
@@ -1622,22 +1539,29 @@ class LedgerWindow(QMainWindow):
             action.triggered.connect(slot)
             self.addAction(action)
 
+    def focus_search(self):
+        self.search.setFocus()
+        self.search.selectAll()
+
     def browse(self):
         initial = str(self.root_path if self.root_path.is_dir() else self.root_path.parent)
         directory = QFileDialog.getExistingDirectory(self, "选择 Codex sessions 目录", initial)
         if directory:
-            self.source_edit.setText(directory)
-            self.start_scan()
+            self.select_source(directory)
 
     def browse_file(self):
         initial = str(self.root_path if self.root_path.is_dir() else self.root_path.parent)
         filename, _ = QFileDialog.getOpenFileName(self, "选择一个 Codex JSONL", initial, "Codex sessions (*.jsonl)")
         if filename:
-            self.source_edit.setText(filename)
+            self.select_source(filename)
+
+    def select_source(self, path: str):
+        self.source_edit.setText(path)
+        if not self.source_dialog.isVisible():
             self.start_scan()
 
     def start_scan_if_needed(self):
-        if not self.closing:
+        if not self.closing and not self.scan_generation:
             self.start_scan()
 
     def start_scan(self):
@@ -1650,9 +1574,14 @@ class LedgerWindow(QMainWindow):
             source = source[1:-1]
         if not source:
             self.scan_failed("请输入目录路径，或选择一个 .jsonl 文件。")
-            self.source_edit.setFocus()
+            self.source_edit.setText(str(self.root_path))
             return
-        self.root_path = Path(source)
+        try:
+            self.root_path = Path(source).expanduser()
+        except RuntimeError as exc:
+            self.scan_failed(str(exc))
+            return
+        self.update_source()
         self.set_scanning(True)
         thread = QThread(self)
         worker = ScanWorker(self.root_path)
@@ -1731,7 +1660,8 @@ class LedgerWindow(QMainWindow):
         if errors:
             parts.append(f"{len(errors)} 处读取或格式问题")
         self.status.setText(" · ".join(parts))
-        self.status.setToolTip(f"本机时区 {datetime.now().astimezone().tzname()}")
+        self.status.setToolTip(self.status.text() + f"\n本机时区 {datetime.now().astimezone().tzname()}")
+        self.last_scan.setText(f"更新于 {datetime.now():%H:%M:%S}")
         self.scan_details_button.setVisible(bool(result.skipped_files or errors))
 
     def show_scan_details(self):
@@ -1760,20 +1690,25 @@ class LedgerWindow(QMainWindow):
 
     def set_scanning(self, scanning: bool):
         self.is_scanning = scanning
+        color = ACCENT if scanning else "#E28534" if self.scan_error else "#11B18C"
+        self.status_dot.setStyleSheet(f"background: {color}; border-radius: 3px;")
+        self.last_scan.setVisible(not scanning)
         self.refresh_button.setText("正在扫描…" if scanning else "重新扫描")
         self.refresh_button.setEnabled(not scanning)
         self.export_button.setEnabled(not scanning and bool(self.filtered))
         self.progress.setVisible(scanning)
         if scanning:
             self.scan_details_button.hide()
-            self.empty_state.hide()
+            self.update_empty_state()
             self.status.setToolTip("")
             self.progress.setRange(0, 0)
             self.status.setText("正在查找 JSONL 文件…")
 
     def update_empty_state(self):
         message = ""
-        if not self.is_scanning and not self.filtered:
+        if self.is_scanning and not self.filtered:
+            message = "正在读取本地会话…"
+        elif not self.filtered:
             if self.sessions:
                 message = "当前筛选没有匹配的会话。可调整日期、模型、会话类型或搜索词。"
             elif self.scan_error:
@@ -1786,15 +1721,50 @@ class LedgerWindow(QMainWindow):
                 )
         self.empty_state.setText(message)
         self.empty_state.setVisible(bool(message))
+        self.placeholder.setVisible(bool(message))
+        self.content_scroll.setVisible(not message)
+        self.empty_action.setVisible(bool(message) and not self.is_scanning)
+        self.empty_action.setText("重置筛选" if self.sessions else "选择数据源")
+        self.empty_action.setIcon(icon("reset" if self.sessions else "folder"))
+
+    def resolve_empty(self):
+        if self.sessions:
+            self.reset_filters()
+        else:
+            self.choose_source()
+
+    def reset_filters(self):
+        with QSignalBlocker(self.period), QSignalBlocker(self.model_filter), QSignalBlocker(self.session_kind_filter):
+            self.period.setCurrentIndex(0)
+            self.model_filter.setCurrentIndex(0)
+            self.session_kind_filter.setCurrentIndex(0)
+        self.search.clear()
+        self.date_filter_bar.hide()
+        self.apply_filters()
+
+    def show_model(self, model: str):
+        self.model_filter.setCurrentText(model)
+        self.change_page(1)
+
+    def show_day(self, day: str):
+        selected = QDate.fromString(day, "yyyy-MM-dd")
+        with QSignalBlocker(self.period), QSignalBlocker(self.start_date), QSignalBlocker(self.end_date):
+            self.period.setCurrentText("自定义范围")
+            self.start_date.setDate(selected)
+            self.end_date.setDate(selected)
+        self.date_filter_bar.show()
+        self.apply_filters()
+        self.change_page(1)
 
     def period_changed(self):
         custom = self.period.currentText() == "自定义范围"
         self.date_filter_bar.setVisible(custom)
-        if self.sessions:
+        if custom and self.sessions:
             dates = [record.timestamp.astimezone().date() for session in self.sessions for record in session.records]
             if dates:
-                self.start_date.setDate(QDate(min(dates)))
-                self.end_date.setDate(QDate(max(dates)))
+                with QSignalBlocker(self.start_date), QSignalBlocker(self.end_date):
+                    self.start_date.setDate(QDate(min(dates)))
+                    self.end_date.setDate(QDate(max(dates)))
         self.apply_filters()
 
     def date_range(self) -> tuple[date | None, date | None]:
@@ -1813,6 +1783,12 @@ class LedgerWindow(QMainWindow):
         return (min(start, end), max(start, end))
 
     def apply_filters(self):
+        self.search_timer.stop()
+        self.reset_button.setVisible(any((
+            self.period.currentIndex(), self.model_filter.currentIndex(), self.session_kind_filter.currentIndex(),
+            self.search.text().strip(),
+        )))
+        self.model_filter.setToolTip(html_escape(self.model_filter.currentText()))
         start, end = self.date_range()
         self.filtered = filtered_sessions(
             self.sessions,
@@ -1825,61 +1801,76 @@ class LedgerWindow(QMainWindow):
         self.refresh_data()
 
     def refresh_data(self):
-        records = [record for session in self.filtered for record in session.records]
-        usage = sum((record.usage for record in records), Usage())
-        cost, unpriced_tokens, unknown_models = aggregate_cost(records, self.config)
-        self.total_card.update(
-            money(cost, self.config.currency_symbol) if records else "—",
-            f"{self.config.currency} · {len(self.filtered)} 个会话 · 用户价格估算",
+        self.summary = LedgerSummary(self.filtered, self.config)
+        total = self.summary.total
+        usage = total.usage
+        unknown_models = {model for model in self.summary.by_model if self.config.find(model) is None}
+        amount = self.session_cost_text(total.cost, total.unpriced) if total.calls else "—"
+        self.all_unpriced = bool(unknown_models) and len(unknown_models) == len(self.summary.by_model)
+        if self.all_unpriced:
+            amount = "未配置价格"
+        self.total_card.set_metric(
+            amount,
+            f"{self.config.currency}  ·  {len(self.filtered):,} 个会话",
         )
-        self.call_card.update(tokens(len(records)), "来自新版与旧版用量记录")
-        self.token_card.update(tokens(usage.total_tokens), f"输入 {tokens(usage.input_tokens)} + 输出 {tokens(usage.output_tokens)}")
-        ceiling = cache_ceiling_many(session.records for session in self.filtered)
-        self.cache_card.update(cache_rate_text(usage), f"缓存命中 {tokens(usage.cached_input_tokens)} tokens")
+        average = total.calls / max(1, len(self.filtered))
+        self.call_card.set_metric(tokens(total.calls), f"平均每个会话 {average:,.1f} 次")
+        self.token_card.set_metric(tokens(usage.total_tokens), f"输入 {compact(usage.input_tokens)}  ·  输出 {compact(usage.output_tokens)}")
+        self.token_card.setToolTip(f"输入 {usage.input_tokens:,}  ·  输出 {usage.output_tokens:,}")
+        ceiling = self.summary.ceiling
+        self.cache_card.set_metric(cache_rate_text(usage), f"已命中 {compact(usage.cached_input_tokens, 2)} Tokens")
         self.cache_card.setToolTip(
             f"实际 {ceiling.actual_rate:.1%}（{tokens(ceiling.actual_cached)} / {tokens(usage.input_tokens)}）\n"
             f"理论上限·只复用上一次输入：{ceiling.prompt_only_rate:.1%}\n"
             f"理论上限·复用上一次输入+输出：{ceiling.with_output_rate:.1%}\n"
             "每个会话单独配对，跨会话不互相计入。"
         )
-        self.breakdown_values["uncached"].setText(tokens(usage.uncached_input_tokens))
-        self.breakdown_values["cached"].setText(tokens(usage.cached_input_tokens))
-        self.breakdown_values["output"].setText(tokens(usage.output_tokens))
+        self.token_ring.set_parts([
+            (name, tokens(amount), amount / max(1, usage.total_tokens))
+            for name, amount in (("非缓存输入", usage.uncached_input_tokens), ("缓存输入", usage.cached_input_tokens), ("模型输出", usage.output_tokens))
+        ], "总量", compact(usage.total_tokens))
+        for key, count in (
+            ("uncached", usage.uncached_input_tokens), ("cached", usage.cached_input_tokens), ("output", usage.output_tokens),
+        ):
+            value = self.breakdown_values[key]
+            value.setText(tokens(count) if count < 10**12 else compact(count, 2))
+            value.setToolTip(tokens(count))
         self.breakdown_values["reasoning"].setText(
             f"{tokens(usage.reasoning_output_tokens)}（{usage.reasoning_rate:.1%}）"
             if usage.output_tokens
             else "—"
         )
         if unknown_models:
-            price_warning = (
-                f"未定价：{'、'.join(sorted(unknown_models))}\n"
-                f"另有 {tokens(unpriced_tokens)} tokens 未计入支出。请配置对应模型。"
-            )
+            missing = "、".join(sorted(unknown_models))
+            if len(missing) > 36:
+                missing = f"{len(unknown_models)} 个模型"
+            price_warning = f"{missing} 未配置价格，{tokens(total.unpriced)} Tokens 未计入估算支出。请在「模型价格设置」中补充单价。"
         else:
-            model_prices = (self.config.find(model) for model in {record.model for record in records})
+            model_prices = (self.config.find(model) for model in self.summary.by_model)
             has_zero_price = any(price and price.input == price.cached_input == price.output == 0 for price in model_prices)
             price_warning = "当前部分 API 调用按配置单价 0 计算。" if has_zero_price else ""
+        self.unpriced.setToolTip(html_escape("、".join(sorted(unknown_models))))
         self.unpriced.setText(price_warning)
         self.unpriced.setVisible(bool(price_warning))
+        self.model_meter.maximum = max((item.cost for item in self.summary.by_model.values()), default=0)
+        self.day_meter.maximum = max((item.cost for item in self.summary.by_day.values()), default=0)
         self.populate_recent()
         self.populate_sessions()
         self.populate_models()
         self.populate_days()
+        self.update_scroll_policy()
         self.export_button.setEnabled(not self.is_scanning and bool(self.filtered))
         self.update_empty_state()
 
-    def session_values(self, session: Session):
-        usage = session.usage
-        cost, unpriced, unknown = aggregate_cost(session.records, self.config)
-        return usage, cost, unpriced, unknown
-
     def session_cost_text(self, cost: Decimal, unpriced: int) -> str:
         if unpriced:
-            return f"≥ {money(cost, self.config.currency_symbol)}"
+            return f"≥ {money(cost, self.config.currency_symbol)}" if cost else "未配置价格"
         return money(cost, self.config.currency_symbol)
 
-    def add_session_row(self, table: QTableWidget, row: int, session: Session, compact=False):
-        usage, cost, unpriced, _ = self.session_values(session)
+    def add_session_row(self, table: QTableWidget, row: int, summary: SessionSummary, compact=False):
+        session = summary.session
+        totals = summary.totals
+        usage, cost, unpriced = totals.usage, totals.cost, totals.unpriced
         title = session.title
         if title != session.workspace:
             title += f"  ·  {session.workspace}"
@@ -1900,13 +1891,16 @@ class LedgerWindow(QMainWindow):
         if unpriced:
             cost_item.setForeground(QColor("#AF5B32"))
             cost_item.setToolTip(f"{tokens(unpriced)} tokens 未配置价格")
+        font = table.font()
+        font.setBold(True)
+        cost_item.setFont(font)
         if compact:
             values = [
                 name,
                 table_item(display_time(session.start)),
                 model_names_item(session.models),
                 NumericItem(tokens(usage.total_tokens), usage.total_tokens),
-                cache_rate_item(usage, session.records),
+                cache_rate_item(usage, session.records, ceiling=summary.ceiling),
                 cost_item,
             ]
         else:
@@ -1917,7 +1911,7 @@ class LedgerWindow(QMainWindow):
                 NumericItem(tokens(session.turn_count), session.turn_count),
                 NumericItem(tokens(usage.uncached_input_tokens), usage.uncached_input_tokens),
                 NumericItem(tokens(usage.cached_input_tokens), usage.cached_input_tokens),
-                cache_rate_item(usage, session.records),
+                cache_rate_item(usage, session.records, ceiling=summary.ceiling),
                 output_item(usage),
                 NumericItem(tokens(len(session.records)), len(session.records)),
                 cost_item,
@@ -1926,16 +1920,19 @@ class LedgerWindow(QMainWindow):
             table.setItem(row, column, item)
 
     def populate_recent(self):
-        recent = self.filtered[:4]
+        recent = self.summary.rows[:4]
         self.recent_table.setRowCount(len(recent))
-        for row, session in enumerate(recent):
-            self.add_session_row(self.recent_table, row, session, compact=True)
+        header_height = self.recent_table.horizontalHeader().height()
+        row_height = self.recent_table.verticalHeader().defaultSectionSize()
+        self.recent_table.setFixedHeight(header_height + row_height * len(recent))
+        for row, summary in enumerate(recent):
+            self.add_session_row(self.recent_table, row, summary, compact=True)
 
     def populate_sessions(self):
         self.session_table.setSortingEnabled(False)
         self.session_table.setRowCount(len(self.filtered))
-        for row, session in enumerate(self.filtered):
-            self.add_session_row(self.session_table, row, session)
+        for row, summary in enumerate(self.summary.rows):
+            self.add_session_row(self.session_table, row, summary)
         self.session_table.setSortingEnabled(True)
         self.session_summary.setText(
             f"显示 {len(self.filtered)} / {len(self.sessions)} 个会话 · "
@@ -1943,31 +1940,25 @@ class LedgerWindow(QMainWindow):
             "双击任一行查看任务轮次与模型拆分"
         )
 
-    def group_records(self, key: Callable[[UsageRecord], str]) -> dict[str, list[UsageRecord]]:
-        groups: dict[str, list[UsageRecord]] = {}
-        for session in self.filtered:
-            for record in session.records:
-                groups.setdefault(key(record), []).append(record)
-        return groups
-
     def populate_models(self):
         table = self.model_table
         table.setSortingEnabled(False)
         table.setRowCount(0)
-        for model, records in sorted(self.group_records(lambda record: record.model).items()):
-            usage = sum((record.usage for record in records), Usage())
+        for model, totals in sorted(self.summary.by_model.items()):
+            usage, cost, unpriced = totals.usage, totals.cost, totals.unpriced
             price = self.config.find(model)
-            cost, unpriced, _ = aggregate_cost(records, self.config)
             row = table.rowCount()
             table.insertRow(row)
-            table.setItem(row, 0, table_item(short_model(model), color=None if price else "#AF5B32"))
+            model_item = table_item(short_model(model), color=INK if price else "#AF5B32")
+            model_item.setToolTip(html_escape(short_model(model)))
+            table.setItem(row, 0, model_item)
             prices = [price.input, price.cached_input, price.output] if price else [Decimal(0)] * 3
             for column, value in enumerate(prices, 1):
-                table.setItem(row, column, table_item(money(value) if price else "未配置", True))
+                table.setItem(row, column, NumericItem(money(value, self.config.currency_symbol) if price else "未配置", value))
             for column, value in (
                 (4, usage.uncached_input_tokens),
                 (5, usage.cached_input_tokens),
-                (7, len(records)),
+                (7, totals.calls),
             ):
                 table.setItem(row, column, NumericItem(tokens(value), value))
             table.setItem(row, 6, output_item(usage))
@@ -1978,35 +1969,35 @@ class LedgerWindow(QMainWindow):
         table = self.day_table
         table.setSortingEnabled(False)
         table.setRowCount(0)
-        groups = self.group_records(lambda record: record.timestamp.astimezone().strftime("%Y-%m-%d"))
-        day_sessions: dict[str, set[str]] = {}
-        for session in self.filtered:
-            for record in session.records:
-                day = record.timestamp.astimezone().strftime("%Y-%m-%d")
-                day_sessions.setdefault(day, set()).add(session.session_id)
-        for day, records in sorted(groups.items(), reverse=True):
-            usage = sum((record.usage for record in records), Usage())
-            cost, unpriced, _ = aggregate_cost(records, self.config)
+        trend = []
+        for day, totals in sorted(self.summary.by_day.items(), reverse=True):
+            usage, cost, unpriced = totals.usage, totals.cost, totals.unpriced
+            count = len(self.summary.day_sessions[day])
             row = table.rowCount()
             table.insertRow(row)
+            trend.append((day, cost, usage.total_tokens, totals.calls))
             table.setItem(row, 0, table_item(day))
-            table.setItem(row, 1, NumericItem(tokens(len(day_sessions[day])), len(day_sessions[day])))
+            table.setItem(row, 1, NumericItem(tokens(count), count))
             for column, value in (
                 (2, usage.uncached_input_tokens),
                 (3, usage.cached_input_tokens),
-                (5, len(records)),
+                (5, totals.calls),
             ):
                 table.setItem(row, column, NumericItem(tokens(value), value))
             table.setItem(row, 4, output_item(usage))
             table.setItem(row, 6, NumericItem(self.session_cost_text(cost, unpriced), cost))
         table.setSortingEnabled(True)
-        self.chart.set_values(
-            [
-                (day[5:], aggregate_cost(records, self.config)[0])
-                for day, records in sorted(groups.items())
-            ],
-            self.config.currency_symbol,
-        )
+        self.trend_days = trend[:14][::-1]
+        self.update_chart()
+
+    def update_chart(self):
+        metric = self.chart_modes.checkedId()
+        values = [(row[0][5:], row[metric + 1]) for row in self.trend_days]
+        if metric == 0 and self.all_unpriced:
+            self.chart.set_values([], "", empty_hint="为所选模型配置价格后可查看费用趋势")
+        else:
+            unit = ("", "Tokens", "次调用")[metric]
+            self.chart.set_values(values, self.config.currency_symbol if not metric else "", unit)
 
     def open_selected_session(self):
         table = self.session_table if self.current_page == 1 else self.recent_table
@@ -2052,6 +2043,8 @@ class LedgerWindow(QMainWindow):
         )
 
     def export_csv(self):
+        if self.search_timer.isActive():
+            self.apply_filters()
         if not self.filtered:
             QMessageBox.information(self, "没有可导出的数据", "当前筛选范围没有带 token 用量的会话。")
             return
@@ -2068,8 +2061,9 @@ class LedgerWindow(QMainWindow):
                     "其中思考tokens", "API调用数", "已定价费用", "货币", "未定价tokens", "JSONL文件",
                     "会话类型", "父会话ID", "智能体名称", "智能体路径",
                 ])
-                for session in self.filtered:
-                    usage, cost, unpriced, _ = self.session_values(session)
+                for row in self.summary.rows:
+                    session = row.session
+                    usage, cost, unpriced = row.totals.usage, row.totals.cost, row.totals.unpriced
                     agent = session.subagent
                     writer.writerow([
                         display_time(session.start), display_time(session.end), session.session_id,
@@ -2108,84 +2102,17 @@ class LedgerWindow(QMainWindow):
             event.accept()
 
 
-STYLE = """
-QWidget { color: #1E2C32; font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; font-size: 13px; }
-QMainWindow, QDialog { background: #F3F6F7; }
-QWidget#centralwidget { background: #F3F6F7; }
-#sidebar { background: #1B2A30; }
-#brandMark { color: #7DD9BF; font-family: "Cascadia Mono", monospace; font-size: 20px; font-weight: 700; }
-#brand { color: #F2F6F5; font-family: "Cascadia Mono", monospace; font-size: 15px; font-weight: 700; line-height: 1.3; }
-#sideDivider { background: #35464C; }
-#navigation { background: transparent; border: none; outline: none; padding: 0; }
-#navigation::item { color: #AFC0C5; border-radius: 7px; padding: 0 12px; }
-#navigation::item:hover { background: #253A41; color: #EAF4F1; }
-#navigation::item:selected { background: #2C514A; color: #E8FFF7; border-left: 3px solid #6CD2B3; }
-#sideButton { background: transparent; color: #BBD0D4; border: none; border-radius: 6px; padding: 11px; text-align: left; }
-#sideButton:hover { background: #253A41; color: white; }
-#pageTitle { font-size: 26px; font-weight: 700; }
-#dialogTitle { font-size: 22px; font-weight: 700; }
-#sectionTitle { font-size: 14px; font-weight: 700; }
-#eyebrow { color: #69777D; font-size: 11px; font-weight: 600; }
-#heroValue { color: #11745F; font-family: "Cascadia Mono", "Segoe UI", sans-serif; font-size: 29px; font-weight: 700; }
-#metricValue { color: #25353C; font-family: "Cascadia Mono", "Segoe UI", sans-serif; font-size: 21px; font-weight: 700; }
-#muted { color: #69777D; font-size: 12px; }
-#emptyState { color: #3B545B; background: #EDF5F3; border: 1px solid #D2E3DF; border-radius: 7px; padding: 9px 12px; }
-#warning { color: #A76036; font-size: 12px; background: #FFF5E9; border-radius: 5px; padding: 9px; }
-#breakdownValue { color: #3B4C53; font-family: "Cascadia Mono", "Segoe UI", sans-serif; font-size: 13px; }
-#breakdownKey { color: #69777D; font-size: 12px; }
-QFrame#card, QFrame#filterBar { background: white; border: 1px solid #DFE5E7; border-radius: 10px; }
-QPushButton { min-height: 34px; padding: 0 14px; border-radius: 6px; font-weight: 600; }
-QPushButton#primaryButton { color: white; background: #138A72; border: 1px solid #138A72; }
-QPushButton#primaryButton:hover { background: #0F7763; }
-QPushButton#primaryButton:pressed { background: #0C6554; }
-QPushButton#secondaryButton { color: #32464D; background: white; border: 1px solid #D6DFE1; }
-QPushButton#secondaryButton:hover { background: #EDF6F3; border-color: #8DBAAC; }
-QPushButton#textButton { color: #138A72; background: transparent; border: none; padding: 5px 0; text-align: left; }
-QPushButton#textButton:hover { color: #075A48; }
-QPushButton#iconButton { color: #7D888C; background: transparent; border: 1px solid #DFE5E7; font-size: 18px; padding: 0; }
-QPushButton:disabled { color: #8B989D; background: #D8E2DF; border-color: #D8E2DF; }
-QPushButton:focus, QLineEdit:focus, QComboBox:focus, QDateEdit:focus { border: 1px solid #138A72; }
-QLineEdit, QComboBox, QDateEdit { background: white; border: 1px solid #D7E0E2; border-radius: 6px; min-height: 34px; padding: 0 10px; selection-background-color: #BCE2D6; }
-QPlainTextEdit { background: white; border: 1px solid #DFE5E7; border-radius: 7px; selection-background-color: #BCE2D6; }
-QComboBox::drop-down, QDateEdit::drop-down { border: none; width: 25px; }
-QComboBox QAbstractItemView { background: white; border: 1px solid #D7E0E2; selection-background-color: #DDF1EB; selection-color: #1E2C32; padding: 4px; }
-QTableWidget { background: white; alternate-background-color: #F8FAFA; border: 1px solid #DFE5E7; border-radius: 8px; gridline-color: transparent; selection-background-color: #DFF1EB; selection-color: #1E2C32; }
-QTableWidget::item { border-bottom: 1px solid #EDF0F1; padding: 0 8px; }
-QTableWidget::item:selected { background: #DFF1EB; }
-QHeaderView::section { color: #66767C; background: #F5F8F8; border: none; border-bottom: 1px solid #DFE5E7; padding: 10px 8px; font-size: 11px; font-weight: 600; }
-QTableWidget#compactTable { border: none; border-radius: 0; }
-QTableWidget#compactTable::item { padding: 0 4px; }
-QProgressBar { border: none; background: #DCE5E5; border-radius: 3px; max-height: 6px; }
-QProgressBar::chunk { background: #138A72; border-radius: 3px; }
-QScrollBar:vertical { background: #EEF2F3; width: 12px; margin: 0; border-radius: 6px; }
-QScrollBar::handle:vertical { background: #BFCCCF; border-radius: 5px; min-height: 30px; margin: 2px; }
-QScrollBar::handle:vertical:hover { background: #93ABA9; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; width: 0; }
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
-QToolTip { color: #1E2C32; background: white; border: 1px solid #A9B9BC; padding: 5px; }
-QFrame#hoverPanel { background: #FBFCFC; border: 1px solid #A9B9BC; border-radius: 7px; }
-QScrollArea#hoverScroll { background: transparent; border: none; }
-QLabel#hoverText { background: transparent; color: #1E2C32; padding: 8px 10px; }
-QTabWidget::pane { background: white; border: 1px solid #DFE5E7; border-radius: 8px; top: -1px; }
-QTabBar::tab { color: #66767C; background: #EDF1F2; border: 1px solid #DFE5E7; border-bottom: none; border-top-left-radius: 7px; border-top-right-radius: 7px; padding: 8px 18px; margin-right: 3px; font-weight: 600; }
-QTabBar::tab:hover { background: #E3ECEA; color: #32464D; }
-QTabBar::tab:selected { color: #11745F; background: white; border-color: #DFE5E7; }
-QTabBar::tab:selected:hover { background: white; }
-QScrollArea { background: transparent; border: none; }
-QScrollArea > QWidget > QWidget { background: transparent; }
-QScrollArea#contentScroll { background: transparent; border: none; }
-QScrollArea#contentScroll > QWidget > QWidget { background: transparent; }
-QListWidget#navigation QScrollBar { width: 0; height: 0; margin: 0; }
-"""
+STYLE = Path(__file__).with_name("style.qss").read_text(encoding="utf-8")
 
 
 def apply_light_theme(app: QApplication) -> None:
     """强制浅色调色板，避免跟随 Windows 深色模式。"""
-    app.styleHints().setColorScheme(Qt.ColorScheme.Light)
+    if hasattr(app.styleHints(), "setColorScheme"):
+        app.styleHints().setColorScheme(Qt.ColorScheme.Light)
     palette = QPalette()
     white = QColor("#FFFFFF")
-    window = QColor("#F3F6F7")
-    text = QColor("#1E2C32")
+    window = QColor(PAGE)
+    text = QColor(INK)
     disabled = QColor("#8B989D")
     palette.setColor(QPalette.ColorRole.Window, window)
     palette.setColor(QPalette.ColorRole.WindowText, text)
@@ -2198,7 +2125,7 @@ def apply_light_theme(app: QApplication) -> None:
     palette.setColor(QPalette.ColorRole.ButtonText, text)
     palette.setColor(QPalette.ColorRole.BrightText, QColor("#B3261E"))
     palette.setColor(QPalette.ColorRole.Link, QColor(ACCENT))
-    palette.setColor(QPalette.ColorRole.Highlight, QColor("#DFF1EB"))
+    palette.setColor(QPalette.ColorRole.Highlight, QColor("#E9EEFF"))
     palette.setColor(QPalette.ColorRole.HighlightedText, text)
     palette.setColor(QPalette.ColorRole.PlaceholderText, disabled)
     for role in (
@@ -2219,7 +2146,7 @@ class LightTitleBarFilter(QObject):
         app.installEventFilter(self)
 
     def eventFilter(self, watched, event):
-        if event.type() == QEvent.Type.Show and isinstance(watched, QWidget):
+        if event.type() == QEvent.Type.Show and isinstance(watched, QWidget) and watched.isWindow():
             self.apply(watched)
         return False
 
@@ -2250,6 +2177,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Codex Session Ledger")
+    app.setWindowIcon(icon("logo"))
     app.setOrganizationName("LocalTools")
     # Qt 6.8+ 默认跟随系统配色；本程序只有浅色设计，必须显式锁定，
     # 否则 Windows 深色模式下会混入深色控件和深色标题栏。
