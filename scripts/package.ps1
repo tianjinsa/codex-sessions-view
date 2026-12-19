@@ -1,5 +1,6 @@
 #Requires -Version 7.0
 # Run after cargo build --release --locked on Windows x64.
+param([switch]$ReleaseArchive)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $root = Split-Path $PSScriptRoot -Parent
@@ -16,9 +17,14 @@ try {
     $scratch = New-Item -ItemType Directory -Path (Join-Path $target $scratchName)
     $bundle = Join-Path $scratch.FullName 'codex-sessions-view-windows-x64.zip'
     $stage = New-Item -ItemType Directory -Path (Join-Path $scratch.FullName 'stage')
-    Copy-Item -LiteralPath $binary,'prices.json','启动.bat','README.md' -Destination $stage.FullName
-    $docs = New-Item -ItemType Directory -Path (Join-Path $stage.FullName 'docs')
-    Copy-Item -LiteralPath 'docs/overview.png' -Destination $docs.FullName
+    $payload = @($binary, 'prices.json')
+    if (-not $ReleaseArchive) {
+        # Keep documentation in the local bundle only.
+        $payload += 'README.md'
+        $docs = New-Item -ItemType Directory -Path (Join-Path $stage.FullName 'docs')
+        Copy-Item -LiteralPath 'docs/overview.png' -Destination $docs.FullName
+    }
+    Copy-Item -LiteralPath $payload -Destination $stage.FullName
 
     # Only release dependencies and their license files. Do not bundle a working directory.
     $deps = cargo tree --locked --offline --color never --edges normal --prefix none --format '{p}'
@@ -35,8 +41,21 @@ try {
         }
     }
     if (!$notices) { throw 'No dependency notices found.' }
-    $notices | Set-Content -LiteralPath (Join-Path $stage.FullName 'ThirdPartyNotices.txt') -Encoding utf8
+    $noticesDirectory = if ($ReleaseArchive) { $scratch.FullName } else { $stage.FullName }
+    $noticesPath = Join-Path $noticesDirectory 'ThirdPartyNotices.txt'
+    $notices | Set-Content -LiteralPath $noticesPath -Encoding utf8
     Compress-Archive -Path (Join-Path $stage.FullName '*') -DestinationPath $bundle -Force
+    if ($ReleaseArchive) {
+        $archive = [IO.Compression.ZipFile]::OpenRead($bundle)
+        try {
+            $entries = @($archive.Entries.FullName)
+            if ($entries.Count -ne 2 -or $exe -cnotin $entries -or 'prices.json' -cnotin $entries) {
+                throw "Unexpected release ZIP entries: $($entries -join ', ')"
+            }
+        } finally {
+            $archive.Dispose()
+        }
+    }
 
     # Run the extracted program outside the source tree, with no Python or user logs involved.
     $unpacked = Join-Path $scratch.FullName 'unpacked'
@@ -57,6 +76,9 @@ try {
     $hash = (Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $(Split-Path $bundle -Leaf)" | Set-Content -LiteralPath "$bundle.sha256" -Encoding ascii
     Copy-Item -LiteralPath $bundle,"$bundle.sha256" -Destination $dist.FullName -Force
+    if ($ReleaseArchive) {
+        Copy-Item -LiteralPath $noticesPath -Destination $dist.FullName -Force
+    }
     Write-Output "Verified $(Join-Path $dist.FullName (Split-Path $bundle -Leaf)) ($hash)"
 } finally {
     Pop-Location

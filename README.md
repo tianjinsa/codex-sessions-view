@@ -6,7 +6,7 @@
 
 ## 运行
 
-从 [Releases](https://github.com/tianjinsa/codex-sessions-view/releases) 选择带有 `codex-sessions-view-windows-x64.zip` 的版本，解压后双击 `codex-sessions-view.exe` 或 `启动.bat`。便携包内已包含价格配置，运行时无需安装 Rust、Python 或 Qt。升级前请备份自己的 `prices.json`，解压到新目录后可沿用旧配置。
+从 [Releases](https://github.com/tianjinsa/codex-sessions-view/releases) 选择带有 `codex-sessions-view-windows-x64.zip` 的版本，解压后双击 `codex-sessions-view.exe`。便携包内已包含价格配置，运行时无需安装 Rust、Python 或 Qt。升级前请备份自己的 `prices.json`，解压到新目录后可沿用旧配置。
 
 默认读取 `%USERPROFILE%\.codex\sessions`。如果设置了 `CODEX_HOME`，则读取该目录下的 `sessions`。可将单个 JSONL 文件或目录拖入窗口，也可在「本地数据源」选择文件、选择目录或粘贴路径。选择 Codex 主目录时会优先限定到 `sessions`，避免读取同目录下的其他 JSONL。
 
@@ -103,7 +103,7 @@ $job.ExitCode
 
 ## 从源码构建
 
-使用 Windows x64、Rust stable MSVC 工具链和 Visual Studio C++ 生成工具。首次构建需下载 Cargo 依赖。源码目录下的 `启动.bat` 会先构建 Release 版本，之后启动程序。
+使用 Windows x64、Rust stable MSVC 工具链和 Visual Studio C++ 生成工具。首次构建需下载 Cargo 依赖。要从源码构建并启动 Release 版本，运行下面的第一条命令。
 
 ```powershell
 cargo run --locked --release
@@ -123,9 +123,9 @@ pwsh -File .\scripts\package.ps1
 
 ## GitHub Actions
 
-[Windows build and release](.github/workflows/windows.yml) 在分支推送、拉取请求和手动运行时检查格式、运行 Clippy 和测试、构建 Windows x64 程序并上传 `windows-x64` 构件。构件包含便携 ZIP 和对应的 SHA-256 校验文件。
+[Windows build and release](.github/workflows/windows.yml) 在分支推送、拉取请求和手动运行时检查格式、运行 Clippy 和测试、构建 Windows x64 程序并上传 `windows-x64` 构件。便携 ZIP 只含 `codex-sessions-view.exe` 和 `prices.json`；SHA-256 校验文件和第三方许可说明单独提供。
 
-推送版本标签会在构建通过后校验同一份 ZIP，使用 GitHub 自带的 `GITHUB_TOKEN` 创建 Release 并附上两个文件。支持 `v0.2`、`v0.2.0` 以及 `v0.2.0-rc.1` 等格式，带连字符的标签标为预发布。普通推送、PR 和手动构建不会创建 Release。仅发布任务拥有写入仓库内容的权限。
+推送版本标签会在构建通过后校验同一份 ZIP，使用 GitHub 自带的 `GITHUB_TOKEN` 创建 Release 并附上便携 ZIP、校验文件和第三方许可说明。支持 `v0.2`、`v0.2.0` 以及 `v0.2.0-rc.1` 等格式，带连字符的标签标为预发布。普通推送、PR 和手动构建不会创建 Release。仅发布任务拥有写入仓库内容的权限。
 
 ## 代码结构
 
