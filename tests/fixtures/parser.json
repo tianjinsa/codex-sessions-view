@@ -1,0 +1,287 @@
+{
+  "aborted_task_turn_still_counts": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "t1", "model": "m"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "启动任务"}], "internal_chat_message_metadata_passthrough": {"turn_id": "t1"}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "t1", "response_id": "r1", "usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "turn_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "thread_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}}},
+      {"timestamp": "2026-11-18T16:13:00Z", "type": "event_msg", "payload": {"type": "turn_aborted", "turn_id": "t1", "reason": "interrupted"}}
+    ],
+    "expected": {"records": [[4, "m", "r1", 100, 20, 10, 0, false]], "turns": [["t1", "启动任务", [], "", "aborted", 0, [4], "", []]], "agent": false, "errors": 0, "recognized": true}
+  },
+  "cache_rebuild_does_not_drop_legacy_usage": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "turn-a", "model": "gpt-test"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 1000, "cached_input_tokens": 900, "cache_write_input_tokens": 0, "output_tokens": 50, "reasoning_output_tokens": 0, "total_tokens": 1050}}}},
+      {"timestamp": "2026-11-18T16:13:00Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 1200, "cached_input_tokens": 100, "cache_write_input_tokens": 0, "output_tokens": 70, "reasoning_output_tokens": 0, "total_tokens": 1270}}}}
+    ],
+    "expected": {"records": [[2, "gpt-test", "line-2", 1000, 900, 50, 0, false], [3, "gpt-test", "line-3", 200, 100, 20, 0, false]], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "codex_home_selects_sessions_a": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "turn-a", "model": "gpt-test"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "turn-a", "response_id": "r1", "usage": {"input_tokens": 10, "cached_input_tokens": 2, "cache_write_input_tokens": 0, "output_tokens": 1, "reasoning_output_tokens": 0, "total_tokens": 11}, "turn_token_usage": {"input_tokens": 10, "cached_input_tokens": 2, "cache_write_input_tokens": 0, "output_tokens": 1, "reasoning_output_tokens": 0, "total_tokens": 11}, "thread_token_usage": {"input_tokens": 10, "cached_input_tokens": 2, "cache_write_input_tokens": 0, "output_tokens": 1, "reasoning_output_tokens": 0, "total_tokens": 11}}}
+    ],
+    "expected": {"records": [[2, "gpt-test", "r1", 10, 2, 1, 0, false]], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "compaction_resets_legacy_snapshot": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "turn-a", "model": "gpt-test"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "cache_write_input_tokens": 0, "output_tokens": 50, "reasoning_output_tokens": 0, "total_tokens": 1050}}}},
+      {"timestamp": "2026-11-18T16:13:00Z", "type": "compacted", "payload": {"turn_id": "turn-a"}},
+      {"timestamp": "2026-11-18T16:14:00Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 600, "cached_input_tokens": 500, "cache_write_input_tokens": 0, "output_tokens": 30, "reasoning_output_tokens": 0, "total_tokens": 630}}}}
+    ],
+    "expected": {"records": [[2, "gpt-test", "line-2", 1000, 400, 50, 0, false], [4, "gpt-test", "line-4", 600, 500, 30, 0, true]], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "duplicate_response_id_is_ignored": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "turn-a", "model": "gpt-test"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "turn-a", "response_id": "same", "usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}, "turn_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}, "thread_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "turn-a", "response_id": "same", "usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}, "turn_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}, "thread_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}}}
+    ],
+    "expected": {"records": [[2, "gpt-test", "same", 100, 20, 5, 0, false]], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "flat_subagent_metadata_keeps_legacy_usage_and_user_fork_stays_main_child": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "session_meta", "payload": {"id": "child", "thread_source": "subagent", "parent_thread_id": "parent"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "", "info": {"total_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}, "last_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}}}}
+    ],
+    "expected": {"records": [[2, "未知模型", "line-2", 100, 20, 5, 0, false]], "turns": [["", "", [], "", "unfinished", 0, [2], "", []]], "agent": true, "errors": 0, "recognized": true}
+  },
+  "flat_subagent_metadata_keeps_legacy_usage_and_user_fork_stays_main_fork": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "session_meta", "payload": {"id": "fork", "thread_source": "user", "forked_from_id": "parent"}}
+    ],
+    "expected": {"records": [], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "injected_user_blocks_do_not_count_as_prompt": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "# AGENTS.md instructions for D:/code\n<INSTRUCTIONS>x</INSTRUCTIONS>"}], "internal_chat_message_metadata_passthrough": {"turn_id": "t1"}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context>\n<cwd>D:/x</cwd>\n</environment_context>"}], "internal_chat_message_metadata_passthrough": {"turn_id": "t1"}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "t1", "response_id": "r1", "usage": {"input_tokens": 10, "cached_input_tokens": 2, "cache_write_input_tokens": 0, "output_tokens": 1, "reasoning_output_tokens": 0, "total_tokens": 11}, "turn_token_usage": {"input_tokens": 10, "cached_input_tokens": 2, "cache_write_input_tokens": 0, "output_tokens": 1, "reasoning_output_tokens": 0, "total_tokens": 11}, "thread_token_usage": {"input_tokens": 10, "cached_input_tokens": 2, "cache_write_input_tokens": 0, "output_tokens": 1, "reasoning_output_tokens": 0, "total_tokens": 11}}}
+    ],
+    "expected": {"records": [[3, "未知模型", "r1", 10, 2, 1, 0, false]], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "invalid_line_is_reported_and_valid_lines_survive": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "turn-a", "model": "gpt-test"}},
+      "not json",
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "turn-a", "response_id": "r1", "usage": {"input_tokens": 10, "cached_input_tokens": 2, "cache_write_input_tokens": 0, "output_tokens": 1, "reasoning_output_tokens": 0, "total_tokens": 11}, "turn_token_usage": {"input_tokens": 10, "cached_input_tokens": 2, "cache_write_input_tokens": 0, "output_tokens": 1, "reasoning_output_tokens": 0, "total_tokens": 11}, "thread_token_usage": {"input_tokens": 10, "cached_input_tokens": 2, "cache_write_input_tokens": 0, "output_tokens": 1, "reasoning_output_tokens": 0, "total_tokens": 11}}}
+    ],
+    "expected": {"records": [[3, "gpt-test", "r1", 10, 2, 1, 0, false]], "turns": [], "agent": false, "errors": 1, "recognized": true}
+  },
+  "item_only_image_prompt_counts_even_without_usage": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "session_meta", "payload": {"id": "session-a", "cwd": "D:/work/我的项目"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "item_completed", "turn_id": "t1", "item": {"type": "UserMessage", "id": "image-message", "content": [{"type": "image", "url": "attachment"}]}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "turn_aborted", "turn_id": "t1", "duration_ms": 2450}}
+    ],
+    "expected": {"records": [], "turns": [["t1", "［图片］", [], "", "aborted", 0, [], "", []]], "agent": false, "errors": 0, "recognized": true}
+  },
+  "legacy_snapshot_uses_thread_baseline_across_model_changes_and_compaction": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "a", "model": "model-a"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "a", "info": {"total_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "cache_write_input_tokens": 0, "output_tokens": 50, "reasoning_output_tokens": 20, "total_tokens": 1050}, "last_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "cache_write_input_tokens": 0, "output_tokens": 50, "reasoning_output_tokens": 20, "total_tokens": 1050}}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "b", "model": "model-b"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "context_compacted", "turn_id": "b"}},
+      {"timestamp": "2026-11-18T16:13:00Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "b", "info": {"total_token_usage": {"input_tokens": 1700, "cached_input_tokens": 800, "cache_write_input_tokens": 0, "output_tokens": 105, "reasoning_output_tokens": 40, "total_tokens": 1805}}}}
+    ],
+    "expected": {"records": [[2, "model-a", "line-2", 1000, 400, 50, 20, false], [5, "model-b", "line-5", 700, 400, 55, 20, true]], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "matched_request_can_emit_the_same_snapshot_again": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "turn-a", "model": "gpt-test"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "turn-a", "response_id": "r1", "usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "turn_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "thread_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "last_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "inter_agent_communication_metadata", "payload": {"trigger_turn": false}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "last_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "turn-a", "response_id": "r2", "usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "turn_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "thread_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 200, "cached_input_tokens": 40, "cache_write_input_tokens": 0, "output_tokens": 20, "reasoning_output_tokens": 0, "total_tokens": 220}, "last_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}}}}
+    ],
+    "expected": {"records": [[2, "gpt-test", "r1", 100, 20, 10, 0, false], [6, "gpt-test", "r2", 100, 20, 10, 0, false]], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "message_echoes_merge_and_repeated_user_sends_survive": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "user_message", "message": "处理这些行\n    保留缩进"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "处理这些行\n    保留缩进"}], "internal_chat_message_metadata_passthrough": {"turn_id": "t1"}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "item_completed", "turn_id": "t1", "item": {"type": "UserMessage", "id": "message-1", "content": [{"type": "text", "text": "处理这些行\n    保留缩进"}]}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "t1", "response_id": "r1", "usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "turn_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "thread_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}}},
+      {"timestamp": "2026-11-18T16:12:02Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "处理这些行\n    保留缩进"}], "internal_chat_message_metadata_passthrough": {"turn_id": "t1"}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "item_completed", "turn_id": "t1", "item": {"type": "UserMessage", "id": "message-2", "content": [{"type": "text", "text": "处理这些行\n    保留缩进"}]}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "item_completed", "turn_id": "t1", "item": {"type": "AgentMessage", "id": "agent-1", "content": [{"type": "text", "text": "已完成\n下一行"}], "phase": "final_answer"}}},
+      {"timestamp": "2026-11-18T16:14:00.800Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1", "last_agent_message": ""}}
+    ],
+    "expected": {"records": [[5, "未知模型", "r1", 100, 20, 10, 0, false]], "turns": [["t1", "处理这些行\n    保留缩进", ["处理这些行\n    保留缩进"], "已完成\n下一行", "completed", 0, [5], "", []]], "agent": false, "errors": 0, "recognized": true}
+  },
+  "mixed_format_keeps_unmatched_legacy_request": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "turn-a", "model": "gpt-test"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 500, "cached_input_tokens": 100, "cache_write_input_tokens": 0, "output_tokens": 50, "reasoning_output_tokens": 0, "total_tokens": 550}, "last_token_usage": {"input_tokens": 500, "cached_input_tokens": 100, "cache_write_input_tokens": 0, "output_tokens": 50, "reasoning_output_tokens": 0, "total_tokens": 550}}}},
+      {"timestamp": "2026-11-18T16:20:00Z", "type": "token_usage_record", "payload": {"turn_id": "turn-a", "response_id": "new-response", "usage": {"input_tokens": 1000, "cached_input_tokens": 400, "cache_write_input_tokens": 0, "output_tokens": 100, "reasoning_output_tokens": 0, "total_tokens": 1100}, "turn_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "cache_write_input_tokens": 0, "output_tokens": 100, "reasoning_output_tokens": 0, "total_tokens": 1100}, "thread_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "cache_write_input_tokens": 0, "output_tokens": 100, "reasoning_output_tokens": 0, "total_tokens": 1100}}},
+      {"timestamp": "2026-11-18T16:20:00Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "cache_write_input_tokens": 0, "output_tokens": 100, "reasoning_output_tokens": 0, "total_tokens": 1100}, "last_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "cache_write_input_tokens": 0, "output_tokens": 100, "reasoning_output_tokens": 0, "total_tokens": 1100}}}}
+    ],
+    "expected": {"records": [[2, "gpt-test", "line-2", 500, 100, 50, 0, false], [3, "gpt-test", "new-response", 1000, 400, 100, 0, false]], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "models_are_resolved_per_turn": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "a", "model": "model-a"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "a", "response_id": "r1", "usage": {"input_tokens": 10, "cached_input_tokens": 2, "cache_write_input_tokens": 0, "output_tokens": 1, "reasoning_output_tokens": 0, "total_tokens": 11}, "turn_token_usage": {"input_tokens": 10, "cached_input_tokens": 2, "cache_write_input_tokens": 0, "output_tokens": 1, "reasoning_output_tokens": 0, "total_tokens": 11}, "thread_token_usage": {"input_tokens": 10, "cached_input_tokens": 2, "cache_write_input_tokens": 0, "output_tokens": 1, "reasoning_output_tokens": 0, "total_tokens": 11}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "b", "model": "model-b"}},
+      {"timestamp": "2026-11-18T16:13:00Z", "type": "token_usage_record", "payload": {"turn_id": "b", "response_id": "r2", "usage": {"input_tokens": 20, "cached_input_tokens": 4, "cache_write_input_tokens": 0, "output_tokens": 2, "reasoning_output_tokens": 0, "total_tokens": 22}, "turn_token_usage": {"input_tokens": 20, "cached_input_tokens": 4, "cache_write_input_tokens": 0, "output_tokens": 2, "reasoning_output_tokens": 0, "total_tokens": 22}, "thread_token_usage": {"input_tokens": 20, "cached_input_tokens": 4, "cache_write_input_tokens": 0, "output_tokens": 2, "reasoning_output_tokens": 0, "total_tokens": 22}}}
+    ],
+    "expected": {"records": [[2, "model-a", "r1", 10, 2, 1, 0, false], [4, "model-b", "r2", 20, 4, 2, 0, false]], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "modern_record_and_legacy_event_are_not_double_counted": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "session_meta", "payload": {"id": "session-a", "cwd": "D:/work/我的项目"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "turn-a", "model": "gpt-test"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "turn-a", "response_id": "response-a", "usage": {"input_tokens": 1000, "cached_input_tokens": 400, "cache_write_input_tokens": 0, "output_tokens": 100, "reasoning_output_tokens": 0, "total_tokens": 1100}, "turn_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "cache_write_input_tokens": 0, "output_tokens": 100, "reasoning_output_tokens": 0, "total_tokens": 1100}, "thread_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "cache_write_input_tokens": 0, "output_tokens": 100, "reasoning_output_tokens": 0, "total_tokens": 1100}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "cache_write_input_tokens": 0, "output_tokens": 100, "reasoning_output_tokens": 0, "total_tokens": 1100}, "last_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "cache_write_input_tokens": 0, "output_tokens": 100, "reasoning_output_tokens": 0, "total_tokens": 1100}}}},
+      {"timestamp": "2026-11-18T16:13:00Z", "type": "token_usage_record", "payload": {"turn_id": "turn-a", "response_id": "response-b", "usage": {"input_tokens": 2000, "cached_input_tokens": 1500, "cache_write_input_tokens": 0, "output_tokens": 200, "reasoning_output_tokens": 0, "total_tokens": 2200}, "turn_token_usage": {"input_tokens": 2000, "cached_input_tokens": 1500, "cache_write_input_tokens": 0, "output_tokens": 200, "reasoning_output_tokens": 0, "total_tokens": 2200}, "thread_token_usage": {"input_tokens": 2000, "cached_input_tokens": 1500, "cache_write_input_tokens": 0, "output_tokens": 200, "reasoning_output_tokens": 0, "total_tokens": 2200}}},
+      {"timestamp": "2026-11-18T16:13:00Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 3000, "cached_input_tokens": 1900, "cache_write_input_tokens": 0, "output_tokens": 300, "reasoning_output_tokens": 0, "total_tokens": 3300}, "last_token_usage": {"input_tokens": 2000, "cached_input_tokens": 1500, "cache_write_input_tokens": 0, "output_tokens": 200, "reasoning_output_tokens": 0, "total_tokens": 2200}}}}
+    ],
+    "expected": {"records": [[3, "gpt-test", "response-a", 1000, 400, 100, 0, false], [5, "gpt-test", "response-b", 2000, 1500, 200, 0, false]], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "modern_request_matches_only_one_legacy_event": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "turn-a", "model": "gpt-test"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "turn-a", "response_id": "r1", "usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "turn_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "thread_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "last_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}}}},
+      {"timestamp": "2026-11-18T16:12:01Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 200, "cached_input_tokens": 40, "cache_write_input_tokens": 0, "output_tokens": 20, "reasoning_output_tokens": 0, "total_tokens": 220}, "last_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}}}}
+    ],
+    "expected": {"records": [[2, "gpt-test", "r1", 100, 20, 10, 0, false], [4, "gpt-test", "line-4", 100, 20, 10, 0, false]], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "neighboring_equal_legacy_calls_are_not_deduplicated": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "turn-a", "model": "gpt-test"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "last_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}}}},
+      {"timestamp": "2026-11-18T16:13:00Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "last_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}}}},
+      {"timestamp": "2026-11-18T16:14:00Z", "type": "token_usage_record", "payload": {"turn_id": "turn-a", "response_id": "new", "usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "turn_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "thread_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}}}
+    ],
+    "expected": {"records": [[2, "gpt-test", "line-2", 100, 20, 10, 0, false], [3, "gpt-test", "line-3", 100, 20, 10, 0, false], [4, "gpt-test", "new", 100, 20, 10, 0, false]], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "reasoning_tokens_are_shown_but_billed_once": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "t", "model": "m"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "t", "response_id": "r1", "usage": {"input_tokens": 0, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 500, "reasoning_output_tokens": 400, "total_tokens": 500}, "turn_token_usage": {"input_tokens": 0, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 500, "reasoning_output_tokens": 400, "total_tokens": 500}, "thread_token_usage": {"input_tokens": 0, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 500, "reasoning_output_tokens": 400, "total_tokens": 500}}}
+    ],
+    "expected": {"records": [[2, "m", "r1", 0, 0, 500, 400, false]], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "replayed_response_id_does_not_leave_a_billable_legacy_echo": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "turn-a", "model": "gpt-test"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "turn-a", "response_id": "same", "usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}, "turn_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}, "thread_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}, "last_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}}}},
+      {"timestamp": "2026-11-18T16:12:20Z", "type": "token_usage_record", "payload": {"turn_id": "turn-a", "response_id": "same", "usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}, "turn_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}, "thread_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}}},
+      {"timestamp": "2026-11-18T16:12:20Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}, "last_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}}}}
+    ],
+    "expected": {"records": [[2, "gpt-test", "same", 100, 20, 5, 0, false]], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "scan_identifies_contents_and_continues_after_bad_utf8_dataset": {
+    "events": [
+      {"role": "user", "content": "example data"}
+    ],
+    "expected": {"records": [], "turns": [], "agent": false, "errors": 0, "recognized": false}
+  },
+  "scan_identifies_contents_and_continues_after_bad_utf8_startup": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "session_meta", "payload": {"id": "session-a", "cwd": "D:/work/我的项目"}}
+    ],
+    "expected": {"records": [], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "scan_single_file_and_nested_directory_a": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "turn-a", "model": "gpt-test"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "turn-a", "response_id": "r1", "usage": {"input_tokens": 10, "cached_input_tokens": 2, "cache_write_input_tokens": 0, "output_tokens": 1, "reasoning_output_tokens": 0, "total_tokens": 11}, "turn_token_usage": {"input_tokens": 10, "cached_input_tokens": 2, "cache_write_input_tokens": 0, "output_tokens": 1, "reasoning_output_tokens": 0, "total_tokens": 11}, "thread_token_usage": {"input_tokens": 10, "cached_input_tokens": 2, "cache_write_input_tokens": 0, "output_tokens": 1, "reasoning_output_tokens": 0, "total_tokens": 11}}}
+    ],
+    "expected": {"records": [[2, "gpt-test", "r1", 10, 2, 1, 0, false]], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "subagent_metadata_and_delegated_turns_in_a_standalone_log_agent": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "session_meta", "payload": {"id": "child", "source": {"subagent": {"thread_spawn": {"parent_thread_id": "parent", "agent_nickname": "助手", "agent_path": "/root/lookup", "agent_role": "explorer", "depth": 2}}}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "first", "model": "gpt-test"}},
+      {"timestamp": "2026-11-18T16:12:00Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "first", "root_turn_id": "outer", "turn_attribution": {"parent_turn_id": "parent-turn"}}},
+      {"timestamp": "2026-11-18T16:12:00Z", "type": "inter_agent_communication_metadata", "payload": {"trigger_turn": true}},
+      {"timestamp": "2026-11-18T16:12:00Z", "type": "response_item", "payload": {"type": "agent_message", "author": "/root", "recipient": "/root/lookup", "id": "delegate", "content": [{"type": "text", "text": "Message Type: NEW_TASK\nTask name: lookup\nSender: /root\nPayload: 核对文件\n    保留换行"}], "internal_chat_message_metadata_passthrough": {"turn_id": "first"}}},
+      {"timestamp": "2026-11-18T16:12:00Z", "type": "response_item", "payload": {"type": "agent_message", "author": "/root/lookup", "recipient": "/root", "content": [{"type": "text", "text": "发给父会话"}]}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "first", "response_id": "r1", "usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}, "turn_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}, "thread_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}}},
+      {"timestamp": "2026-11-18T16:14:00.800Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "first", "last_agent_message": "已核对"}},
+      {"timestamp": "2026-11-18T16:20:00Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "second"}},
+      {"timestamp": "2026-11-18T16:20:00Z", "type": "token_usage_record", "payload": {"turn_id": "second", "response_id": "r2", "usage": {"input_tokens": 200, "cached_input_tokens": 40, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 210}, "turn_token_usage": {"input_tokens": 200, "cached_input_tokens": 40, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 210}, "thread_token_usage": {"input_tokens": 200, "cached_input_tokens": 40, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 210}}},
+      {"timestamp": "2026-11-18T16:20:00Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "second", "last_agent_message": "追加结果"}}
+    ],
+    "expected": {"records": [[7, "gpt-test", "r1", 100, 20, 5, 0, false], [10, "gpt-test", "r2", 200, 40, 10, 0, false]], "turns": [["first", "", [], "已核对", "completed", 0, [7], "parent-turn", ["核对文件\n    保留换行"]], ["second", "", [], "追加结果", "completed", 0, [10], "", []]], "agent": true, "errors": 0, "recognized": true}
+  },
+  "task_turn_groups_follow_up_messages_not_new_turns": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "t1", "model": "m"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "启动任务"}], "internal_chat_message_metadata_passthrough": {"turn_id": "t1"}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "t1", "response_id": "r1", "usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "turn_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "thread_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}}},
+      {"timestamp": "2026-11-18T16:12:30Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "顺便再补充一点"}], "internal_chat_message_metadata_passthrough": {"turn_id": "t1"}}},
+      {"timestamp": "2026-11-18T16:13:00Z", "type": "token_usage_record", "payload": {"turn_id": "t1", "response_id": "r2", "usage": {"input_tokens": 200, "cached_input_tokens": 150, "cache_write_input_tokens": 0, "output_tokens": 20, "reasoning_output_tokens": 0, "total_tokens": 220}, "turn_token_usage": {"input_tokens": 200, "cached_input_tokens": 150, "cache_write_input_tokens": 0, "output_tokens": 20, "reasoning_output_tokens": 0, "total_tokens": 220}, "thread_token_usage": {"input_tokens": 200, "cached_input_tokens": 150, "cache_write_input_tokens": 0, "output_tokens": 20, "reasoning_output_tokens": 0, "total_tokens": 220}}},
+      {"timestamp": "2026-11-18T16:14:00.800Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1", "last_agent_message": "完成"}}
+    ],
+    "expected": {"records": [[4, "m", "r1", 100, 20, 10, 0, false], [6, "m", "r2", 200, 150, 20, 0, false]], "turns": [["t1", "启动任务", ["顺便再补充一点"], "完成", "completed", 0, [4, 6], "", []]], "agent": false, "errors": 0, "recognized": true}
+  },
+  "tool_only_internal_turn_is_absorbed_into_task_turn": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "t1", "model": "m"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "启动任务"}], "internal_chat_message_metadata_passthrough": {"turn_id": "t1"}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "t1", "response_id": "r1", "usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "turn_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "thread_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}}},
+      {"timestamp": "2026-11-18T16:13:00Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t2"}},
+      {"timestamp": "2026-11-18T16:13:30Z", "type": "token_usage_record", "payload": {"turn_id": "t2", "response_id": "r2", "usage": {"input_tokens": 500, "cached_input_tokens": 480, "cache_write_input_tokens": 0, "output_tokens": 40, "reasoning_output_tokens": 0, "total_tokens": 540}, "turn_token_usage": {"input_tokens": 500, "cached_input_tokens": 480, "cache_write_input_tokens": 0, "output_tokens": 40, "reasoning_output_tokens": 0, "total_tokens": 540}, "thread_token_usage": {"input_tokens": 500, "cached_input_tokens": 480, "cache_write_input_tokens": 0, "output_tokens": 40, "reasoning_output_tokens": 0, "total_tokens": 540}}},
+      {"timestamp": "2026-11-18T16:13:40Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t2", "last_agent_message": ""}},
+      {"timestamp": "2026-11-18T16:14:00.800Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1", "last_agent_message": "完成"}}
+    ],
+    "expected": {"records": [[4, "m", "r1", 100, 20, 10, 0, false], [6, "m", "r2", 500, 480, 40, 0, false]], "turns": [["t1", "启动任务", [], "完成", "completed", 1, [4, 6], "", []]], "agent": false, "errors": 0, "recognized": true}
+  },
+  "total_only_snapshots_are_differenced": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "turn-a", "model": "gpt-test"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "cache_write_input_tokens": 0, "output_tokens": 50, "reasoning_output_tokens": 0, "total_tokens": 1050}}}},
+      {"timestamp": "2026-11-18T16:13:00Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 2500, "cached_input_tokens": 1200, "cache_write_input_tokens": 0, "output_tokens": 150, "reasoning_output_tokens": 0, "total_tokens": 2650}}}}
+    ],
+    "expected": {"records": [[2, "gpt-test", "line-2", 1000, 400, 50, 0, false], [3, "gpt-test", "line-3", 1500, 800, 100, 0, false]], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "turn_costs_sum_to_session_total": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "t1", "model": "m"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "任务一"}], "internal_chat_message_metadata_passthrough": {"turn_id": "t1"}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t1"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "t1", "response_id": "r1", "usage": {"input_tokens": 1000, "cached_input_tokens": 400, "cache_write_input_tokens": 0, "output_tokens": 50, "reasoning_output_tokens": 0, "total_tokens": 1050}, "turn_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "cache_write_input_tokens": 0, "output_tokens": 50, "reasoning_output_tokens": 0, "total_tokens": 1050}, "thread_token_usage": {"input_tokens": 1000, "cached_input_tokens": 400, "cache_write_input_tokens": 0, "output_tokens": 50, "reasoning_output_tokens": 0, "total_tokens": 1050}}},
+      {"timestamp": "2026-11-18T16:14:00.800Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t1", "last_agent_message": "完成一"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "t2", "model": "m"}},
+      {"timestamp": "2026-11-18T16:20:00Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "任务二"}], "internal_chat_message_metadata_passthrough": {"turn_id": "t2"}}},
+      {"timestamp": "2026-11-18T16:21:00Z", "type": "token_usage_record", "payload": {"turn_id": "t2", "response_id": "r2", "usage": {"input_tokens": 2000, "cached_input_tokens": 1900, "cache_write_input_tokens": 0, "output_tokens": 80, "reasoning_output_tokens": 0, "total_tokens": 2080}, "turn_token_usage": {"input_tokens": 2000, "cached_input_tokens": 1900, "cache_write_input_tokens": 0, "output_tokens": 80, "reasoning_output_tokens": 0, "total_tokens": 2080}, "thread_token_usage": {"input_tokens": 2000, "cached_input_tokens": 1900, "cache_write_input_tokens": 0, "output_tokens": 80, "reasoning_output_tokens": 0, "total_tokens": 2080}}},
+      {"timestamp": "2026-11-18T16:22:00Z", "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t2", "last_agent_message": "完成二"}}
+    ],
+    "expected": {"records": [[4, "m", "r1", 1000, 400, 50, 0, false], [8, "m", "r2", 2000, 1900, 80, 0, false]], "turns": [["t1", "任务一", [], "完成一", "completed", 0, [4], "", []], ["t2", "任务二", [], "完成二", "completed", 0, [8], "", []]], "agent": false, "errors": 0, "recognized": true}
+  },
+  "unfinished_task_turn_is_kept": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "t1", "model": "m"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "启动任务"}], "internal_chat_message_metadata_passthrough": {"turn_id": "t1"}}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "t1", "response_id": "r1", "usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "turn_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}, "thread_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 0, "total_tokens": 110}}}
+    ],
+    "expected": {"records": [[3, "m", "r1", 100, 20, 10, 0, false]], "turns": [["t1", "启动任务", [], "", "unfinished", 0, [3], "", []]], "agent": false, "errors": 0, "recognized": true}
+  },
+  "unknown_model_is_reported_not_free": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "turn-a", "model": "unknown"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "token_usage_record", "payload": {"turn_id": "turn-a", "response_id": "r1", "usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}, "turn_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}, "thread_token_usage": {"input_tokens": 100, "cached_input_tokens": 20, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0, "total_tokens": 105}}}
+    ],
+    "expected": {"records": [[2, "unknown", "r1", 100, 20, 5, 0, false]], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  },
+  "user_sample_uses_increment_not_total_and_reasoning_not_double_billed": {
+    "events": [
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "session_meta", "payload": {"id": "session-a", "cwd": "D:/work/我的项目"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "turn_context", "payload": {"turn_id": "turn-a", "model": "gpt-test"}},
+      {"timestamp": "2026-11-18T16:12:00.800Z", "type": "event_msg", "payload": {"type": "token_count", "turn_id": "turn-a", "info": {"total_token_usage": {"input_tokens": 22767, "cached_input_tokens": 14720, "cache_write_input_tokens": 0, "output_tokens": 707, "reasoning_output_tokens": 663, "total_tokens": 23474}, "last_token_usage": {"input_tokens": 22767, "cached_input_tokens": 14720, "cache_write_input_tokens": 0, "output_tokens": 707, "reasoning_output_tokens": 663, "total_tokens": 23474}}}}
+    ],
+    "expected": {"records": [[3, "gpt-test", "line-3", 22767, 14720, 707, 663, false]], "turns": [], "agent": false, "errors": 0, "recognized": true}
+  }
+}

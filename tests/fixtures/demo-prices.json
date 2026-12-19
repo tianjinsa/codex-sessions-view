@@ -1,0 +1,11 @@
+{
+  "currency": "USD",
+  "currency_symbol": "$",
+  "models": {
+    "gpt-6-luna": { "input": "0.1", "cached_input": "0.01", "output": "0.5" },
+    "gpt-6.1-sol": { "input": "2", "cached_input": "0.1", "output": "10" },
+    "gpt-6.1-terra": { "input": "1", "cached_input": "0.05", "output": "5" },
+    "gpt-6.2-astra": { "input": "8", "cached_input": "0.4", "output": "40" },
+    "gpt-6.2-sol": { "input": "2", "cached_input": "0.1", "output": "10", "note": "测试备注" }
+  }
+}

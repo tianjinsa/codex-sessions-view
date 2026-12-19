@@ -1,13 +1,21 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-rem 优先使用当前环境的 pythonw；Windows Store Python 也可正常运行。
-where pythonw >nul 2>nul
+set "app=codex-sessions-view.exe"
+if exist "%app%" goto launch
+set "app=target\release\codex-sessions-view.exe"
+where cargo >nul 2>nul
 if errorlevel 1 (
-    echo [Codex Session Ledger] Python 3 with PyQt6 is required.
-    echo Run: python -m pip install -r requirements.txt
+    if exist "%app%" goto launch
+    echo Install Rust with the MSVC toolchain or download the Windows ZIP from Releases.
     pause
     exit /b 1
 )
-start "Codex Session Ledger" pythonw main.py %*
+cargo build --locked --release
+if errorlevel 1 (
+    pause
+    exit /b 1
+)
+:launch
+start "Codex Session Ledger" "%~dp0%app%" %*
 endlocal
